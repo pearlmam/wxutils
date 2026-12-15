@@ -103,7 +103,7 @@ class InSituMPL(CallbackBase):
     
     def close(self):
         if mpit.get_rank() == 0:
-            for fig in self.Figs.values:
+            for fig in self.Figs:
                 if self.fig:
                     self.fig.close()
 
@@ -154,6 +154,9 @@ class InSituFigure(CallbackBase):
             toolbar = self.fig.canvas.toolbar
             if toolbar is not None:
                 toolbar._update_view = update_home_decorator(toolbar._update_view)
+                
+        self.fig.canvas.draw_idle()
+        self.fig.canvas.flush_events()
 
     def update_data(self):
         return self.sim.extension.warpx.getistep(0)% self.rate == 0
@@ -265,9 +268,7 @@ class InSituParticles(InSituFigure):
                     
                 mpsum = len(x_global)
                 # density = mpsum / area if area > 0 else 0.0
-                info += f"N{particle} = {mpsum},"
-        return self.sim.extension.warpx.getistep(0)% self.rate == 0
-                
+                info += f"N{particle} = {mpsum},"    
         if self.mpii.rank == 0:
             t = self.sim.extension.warpx.gett_new(0)*1e9
             info += f" time = {t:.2f} ns"
@@ -277,6 +278,7 @@ class InSituParticles(InSituFigure):
             self.fig.canvas.draw_idle()
             self.fig.canvas.flush_events()
             # plt.gca().set_aspect('equal')
+        return self.sim.extension.warpx.getistep(0)% self.rate == 0
 
 
 
