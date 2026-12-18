@@ -104,8 +104,8 @@ class InSituMPL(CallbackBase):
     def close(self):
         if mpit.get_rank() == 0:
             for fig in self.Figs:
-                if self.fig:
-                    self.fig.close()
+                if fig:
+                    fig.close()
 
 
 
@@ -117,6 +117,7 @@ class InSituFigure(CallbackBase):
         self.custom_home = kw.pop("custom_home",None)
         self.io = kw.pop("io",None)
         self.name = kw.pop("name",None)
+        self.aspect_ratio = kw.pop("aspect_ratio",'auto')
         self.kwfig = kw
         
     def pre_initialize(self,sim):
@@ -154,7 +155,8 @@ class InSituFigure(CallbackBase):
             toolbar = self.fig.canvas.toolbar
             if toolbar is not None:
                 toolbar._update_view = update_home_decorator(toolbar._update_view)
-                
+        
+        self.ax.set_aspect(self.aspect_ratio)
         self.fig.canvas.draw_idle()
         self.fig.canvas.flush_events()
 
@@ -182,7 +184,8 @@ class InSituFigure(CallbackBase):
             self.io.save(self.name,self.data)
     
     def close(self):
-        self.fig.close()
+        if hasattr(self,"fig"):
+            plt.close(self.fig)
     
     def __setattr__(self, name, value):
         super().__setattr__(name, value)
