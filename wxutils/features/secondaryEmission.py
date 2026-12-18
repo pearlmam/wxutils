@@ -35,6 +35,7 @@ class SecondaryEmission(CallbackBase):
         self.relativistic = kw.pop("relativistic", True)
         self.mask = kw.pop("mask",None)
         self.dumprate = kw.pop("dumprate",None)
+        self.saveloc = kw.pop("./diags/fields/",None)
         self.rhoSurfName = kw.pop("rhoSurf","rho_surf")
         self.wThresh = kw.pop("wThresh",1e-5)
         self.backend = kw.pop("backend","cupy") # 'cupy' will fallback to numpy if on cpu
@@ -53,7 +54,7 @@ class SecondaryEmission(CallbackBase):
          
         self.sigma_theta_rad = np.deg2rad(self.sigma_theta_deg)
         self.Uemit = energy_to_velocity(self.sec_emit_energy,self.species1.mass,relativistic=self.relativistic)  # depriciated
-        self.saveloc = "./diags/fields/"
+        
         self.rank = mpi.COMM_WORLD.Get_rank()
         self.lev = 0
         
@@ -105,7 +106,7 @@ class SecondaryEmission(CallbackBase):
         self.buffer = particle_containers.ParticleBoundaryBufferWrapper()
         self.bufferVars = ["x","z","ux","uz","nx","nz","w","deltaTimeScraped"]
         self.setup_diagnostics()
-        if self.dumprate is not None:
+        if self.dumprate is not None and self.saveloc is not None:
             os.makedirs(self.saveloc,exist_ok=True)
             self.dumprate = int(self.dumprate)
             
