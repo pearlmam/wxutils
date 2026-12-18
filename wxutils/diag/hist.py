@@ -24,6 +24,7 @@ class CurrentAbs(Diagnostic1D):
             self.boundaryList = [boundary]
         else:
             self.boundaryList = boundary
+        self.mask = kw.pop("mask",None)
         self.reduce_op = mpit.mpi.SUM
         self.speciesList = [set_species_params(_species,self.boundaryList) for _species in self.speciesList]
         self.dump_at_step_zero = False
@@ -42,21 +43,36 @@ class CurrentAbs(Diagnostic1D):
             # check for diagnostics and grab that value
             if len(self.sim.diagnostics)>0: 
                 self.save_period = self.sim.diagnostics[0].period
-
+        
     def get(self):
-        '''must return tuple of (,time,value), this will get logged'''
+        '''must return tuple of (time, value), this will get logged'''
         q = 0
         for species in self.speciesList:
-            w=0
+            w = 0
             for boundary in self.boundaryList:
-                tiles = self.concat(self.buffer.get_particle_scraped_this_step(species.name, boundary, "w", self.lev))
-                for tile in tiles:
-                    w += tile.sum()
+                if self.mask is None:
+                    (w_tiles,) = self.get_buffer_data(species.name, boundary, ("w",), self.lev)
+                    for w_tile in w_tiles:
+                        w += w_tile.sum()
+                else:
+                    w_tiles, x_tiles, z_tiles = self.get_buffer_data(
+                        species.name, boundary, ("w", "x", "z"), self.lev
+                    )
+                    for w_tile, x_tile, z_tile in zip(w_tiles, x_tiles, z_tiles):
+                        I = self.mask(x_tile, z_tile)
+                        w += w_tile[I].sum()
             q += w * species.charge
-        
+
         t = self.sim.extension.warpx.gett_new(self.lev)
         dt = self.sim.extension.warpx.getdt(self.lev)
-        return t,q/dt
+        return t, q / dt
+    
+    def get_buffer_data(self, species_name, boundary, variables, lev=0):
+        return tuple(
+            self.concat(self.buffer.get_particle_scraped_this_step(species_name, boundary, var, lev))
+            for var in variables
+        )
+    
     
     def log(self):
         x0,x1 = self.get()
