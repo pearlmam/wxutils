@@ -4,7 +4,7 @@ constants = picmi.constants()
 
 from scipy import constants
 
-def flux_from_current(I, area, maskFactor=1.0, q=None, fudgeFactor=2.0):
+def flux_from_current(I, area, maskFactor=1.0, q=None, fudgeFactor=1.0):
     """
     Calculates physical particle flux [m^-2 s^-1] for WarpX AnalyticFluxDistribution.
 
