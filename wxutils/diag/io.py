@@ -119,6 +119,7 @@ class OpenPMD(IO):
         self.file_template = f"openpmd_{self.suffix_format}.bp5"
         self.path = kw.pop("path",self.path)
         self.path = self.path / self.file_template
+        self._current_step = None  
         
     def initialize(self):
         super().initialize()
@@ -141,7 +142,13 @@ class OpenPMD(IO):
         
     def save(self,name,data,step,**kw):
         if not self._initialized or not (self.parallel_write or self.mpii.is_root):
-            return  
+            return 
+        ##### close previous iteration
+        if self._current_step is not None and self._current_step != step:
+            self.series.iterations[self._current_step].close()
+            self.series.flush()
+        self._current_step = step
+        
         ##### prepare inputs
         t = kw.pop("t",step)
         dt = kw.pop("dt",1.0)
@@ -221,8 +228,17 @@ class OpenPMD(IO):
         
         return processed_dict, arr.ndim
      
-    def close(self,):
+    
+    def close_step(self, step):
+        if self._initialized and (self.parallel_write or self.mpii.is_root):
+            if step in self.series.iterations:
+                self.series.iterations[step].close()
+                self.series.flush()
+                
+    def close(self):
         if self.parallel_write or self.mpii.is_root:
+            if self._current_step is not None and self._current_step in self.series.iterations:
+                self.series.iterations[self._current_step].close()
             self.series.flush()
             self.series.close()
      

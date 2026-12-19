@@ -55,14 +55,7 @@ class Field(DiagnosticBase):
                     )
         else:
             ###### mpi gather implementation
-            lev_info = self.get_lev_info(self.lev)
-            global_info = self.get_global_info()
-            data = {}
-            # global_shape = {}  # global shape not needed because this data is global
-            for comp,data_comp in self.data.items():
-                data[comp] = data_comp[...]
-                # global_shape[comp] = data_comp.shape
-                # print(global_shape[comp])
+            data, lev_info, global_info = self.get_data()
             if self.mpii.is_root:
                 self.io.save(
                     name=self.name,
@@ -80,6 +73,12 @@ class Field(DiagnosticBase):
                     )
     
         self.log_step = 0
+    
+    def get_data(self):
+        lev_info = self.get_lev_info(self.lev)
+        global_info = self.get_global_info()
+        data = {comp: data_comp[...] for comp, data_comp in self.data.items()}
+        return data, lev_info, global_info
     
     def log(self):
         """
@@ -112,3 +111,47 @@ class Field(DiagnosticBase):
             return data[slice_x, slice_y, slice_z]
     
         return data
+    
+class Fields(DiagnosticBase):
+    def __init__(self, fields, io, save_period, **kw):
+        """Possible class to manage all fields...
+        fields: list of Field instances (or dicts defining them)
+        io: the shared OpenPMD instance
+        
+        """
+        super().__init__(name="fields_group", io=io, save_period=save_period, **kw)
+        self.fields = fields
+        self.derived = kw.pop("derived", {})  # optional: {"E_mag": fn(fields_dict)}
+
+    def pre_initialize(self, sim):
+        super().pre_initialize(sim)
+        for f in self.fields:
+            f.pre_initialize(sim)
+
+    def post_initialize(self):
+        super().post_initialize()
+        for f in self.fields:
+            f.post_initialize()
+
+    def save(self):
+        step = self.get_lev_info(self.lev).step
+        saved_any = False
+
+        for f in self.fields:
+            if (self.step % f.save_period == 0) or self._breaksignal:
+                f.save()
+                saved_any = True
+
+        # Optional: compute and save combined/derived fields using the same step
+        if self.derived and saved_any and self.mpii.is_root:
+            # e.g., pass loaded/gathered data or field objects into each derived fn
+            ...
+
+        if saved_any and hasattr(self.io, "close_step"):
+            self.io.close_step(step)
+
+    def log(self):
+        # Just delegate to save() when any field (or the group) is due
+        if (self.step % self.save_period == 0) or self._breaksignal:
+            self.save()
+        self.log_step += 1
