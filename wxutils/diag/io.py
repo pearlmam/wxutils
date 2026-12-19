@@ -140,7 +140,7 @@ class OpenPMD(IO):
         pass
             
         
-    def save(self,name,data,step,**kw):
+    def save(self, name, data, step, **kw):
         if not self._initialized or not (self.parallel_write or self.mpii.is_root):
             return 
         ##### close previous iteration
@@ -150,22 +150,21 @@ class OpenPMD(IO):
         self._current_step = step
         
         ##### prepare inputs
-        t = kw.pop("t",step)
-        dt = kw.pop("dt",1.0)
-        dxyz = kw.pop("dxyz",1.0)
-        to_center = kw.pop("to_center",False)
+        t = kw.pop("t", step)
+        dt = kw.pop("dt", 1.0)
+        dxyz = kw.pop("dxyz", 1.0)
+        to_center = kw.pop("to_center", False)
         # axis_labels = kw.pop("axis_labels",None)
-        data_dict,ndim = self.prepare_data_dict(data,to_center)   
-        local_offset = kw.pop("local_offset",[0]*ndim)
-        global_offset = kw.pop("global_offset",[0.0]*ndim)
+        data_dict, ndim = self.prepare_data_dict(data, to_center)   
+        local_offset = kw.pop("local_offset", [0] * ndim)
+        global_offset = kw.pop("global_offset", [0.0] * ndim)
         if isinstance(dxyz, (int, float)):
             dxyz = [float(dxyz)] * ndim
             
-        user_global_shape = kw.pop("global_shape",None)
+        user_global_shape = kw.pop("global_shape", None)
         
-        position = [0.5] if to_center else [0.0]
+        pos_val = 0.5 if to_center else 0.0
 
-        
         ##### OpenPMD Iteration setup
         it = self.series.iterations[step]
         # it.open()     # use if iteration is expected to be closed
@@ -179,6 +178,7 @@ class OpenPMD(IO):
             local_offset = [local_offset[0], 0, local_offset[1]]
             global_offset = [global_offset[0], 0, global_offset[1]]
             dxyz = [dxyz[0], 1.0, dxyz[1]]
+            position = [pos_val, 0.0, pos_val]  
         else:
             raise ValueError(f"Unsupported data dimension: {ndim}")
     
@@ -192,13 +192,13 @@ class OpenPMD(IO):
             data_formatted = self._format_array_shape(comp_data)
             # Detect dataset shape PER COMPONENT
             if user_global_shape is not None:
-                g_shape = [g - 1  for g in user_global_shape] if to_center else list(user_global_shape)
+                g_shape = [g - 1 for g in user_global_shape] if to_center else list(user_global_shape)
                 comp_global_shape = [g_shape[0], 1, g_shape[1]] if ndim == 2 else g_shape
             else:
                 # Auto-detect directly from this component's formatted array
                 comp_global_shape = [int(s) for s in data_formatted.shape]
             component = mesh[comp_name]
-            component.position = position * data_formatted.ndim
+            component.position = position  
             component.reset_dataset(opmd.Dataset(data_formatted.dtype, comp_global_shape))
         
             local_slice = tuple(slice(off, off + size) for off, size in zip(local_offset, data_formatted.shape))

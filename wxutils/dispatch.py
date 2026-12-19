@@ -7,7 +7,7 @@ import re
 from pathlib import Path
 
 try:
-    from dmanage.dispatch import SubProcEngine, Dispatcher
+    from dmanage.dispatch import SubProcEngine, Dispatcher,get_dispatch_proxy
     from dmanage._compat import pyro_behavior,pyro_expose
 except ImportError:
     raise ImportError("Package 'dmanage' must be installed to use the dispatch module. Install using pip install wxutils[dmanage]")
