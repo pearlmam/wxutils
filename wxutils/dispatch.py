@@ -3,6 +3,8 @@
 import json
 import os
 import subprocess
+import re
+from pathlib import Path
 
 try:
     from dmanage.dispatch import SubProcEngine, Dispatcher
@@ -29,7 +31,7 @@ class WarpXEngine(SubProcEngine):
         command.extend(['python',job.model_path.name])
         
         #### run job
-        env = self._set_run_env(job)   # to pass arguments to simulation
+        env = self._set_run_env(job)   # to pass arguments to simulation, doesnt work with mpi?
         proc = subprocess.Popen(
             command,
             cwd=run_dir,
@@ -52,6 +54,19 @@ class WarpXEngine(SubProcEngine):
         job_config_json = json.dumps(params, default=str)
         return {**os.environ, "JOB_CONFIG": job_config_json}
     
+    def setup_workspace(self, job,script_overwrite=False):
+        """
+        This overwrites the script itself to have parameters
+        """
+        run_dir = super().setup_workspace(job)
+        if script_overwrite:
+            params = getattr(job, "parameters", None) or getattr(job, "params", None) or {}
+            if params:
+                model_copy = run_dir / job.model_path.name
+                patch_script_params(model_copy, params)
+
+        return run_dir
+    
     
 @pyro_expose
 @pyro_behavior(instance_mode="single")
@@ -60,7 +75,24 @@ class WarpXDispatcher(Dispatcher):
         super().__init__(WarpXEngine(), run_base_dir,max_concurrent_jobs, poll_interval)
         self.model_include_patterns = None
         self.model_ignore_patterns.extend(['Backtrace*','warpx_used_inputs','diags'])
-    
+
+
+def patch_script_params(script_path: Path, params: dict) -> None:
+    """Overwrites top-level `var = value` assignments in the copied script."""
+    text = script_path.read_text(encoding="utf-8")
+
+    for key, val in params.items():
+        # Match lines starting with `key = ...` (preserving any trailing comment)
+        pattern = rf"^({re.escape(key)}\s*=\s*)([^#\n]+?)(\s*#.*)?$"
+        replacement = rf"\g<1>{repr(val)}\g<3>"
+
+        new_text, count = re.subn(pattern, replacement, text, count=1, flags=re.MULTILINE)
+        if count == 0:
+            raise KeyError(f"Parameter '{key}' not found in {script_path.name}")
+        text = new_text
+
+    script_path.write_text(text, encoding="utf-8")
+
 
 def main(args=None):
     import sys
