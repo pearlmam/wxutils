@@ -5,7 +5,8 @@ import os
 import subprocess
 
 try:
-    from dmanage.dispatch import SubProcEngine, Dispatcher, pyro_behavior,pyro_expose
+    from dmanage.dispatch import SubProcEngine, Dispatcher
+    from dmanage._compat import pyro_behavior,pyro_expose
 except ImportError:
     raise ImportError("Package 'dmanage' must be installed to use the dispatch module. Install using pip install wxutils[dmanage]")
 
