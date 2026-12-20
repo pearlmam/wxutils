@@ -45,6 +45,7 @@ class WarpXEngine(SubProcEngine):
             log_file.close()
                 
         self._procs[job.job_id] = proc
+        print(f"{job.job_id} submitted with pid {proc.pid}")
         return str(proc.pid)
     
     def _set_run_env(self, job):
@@ -66,6 +67,9 @@ class WarpXEngine(SubProcEngine):
                 patch_script_params(model_copy, params)
 
         return run_dir
+    
+    def teardown(self,job,**kwargs):
+        print(f"{job.job_id} {job.status}")
     
     
 @pyro_expose
