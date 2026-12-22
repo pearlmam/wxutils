@@ -149,13 +149,14 @@ class SecondaryEmission(CallbackBase):
             w=wSec,
             unique_particles=True
         )  
-        
+        # clear particles first so surface species for that timestep are dumped
+        self.surface_species0_pc.clear_particles()
+        self.surface_species1_pc.clear_particles()
         # Determine charge
         self.surface_species0_pc.add_particles(x=to_cpu(x),z=to_cpu(z),w=to_cpu(w),nx=to_cpu(nx),nz=to_cpu(nz) )  
         self.surface_species1_pc.add_particles(x=to_cpu(x[I]),z=to_cpu(z[I]),w=wSec,nx=to_cpu(nx[I]),nz=to_cpu(nz[I]))
         self.deposit.deposit_charge()
-        self.surface_species0_pc.clear_particles()
-        self.surface_species1_pc.clear_particles()
+        
         
         if self.debug:
             step = self.sim.extension.warpx.getistep(self.lev)

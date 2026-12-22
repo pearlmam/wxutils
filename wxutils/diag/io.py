@@ -42,52 +42,118 @@ class IO():
 class VizSchema1D(IO):
     def __init__(self, **kw):
         super().__init__(**kw)
-        self.path = self.path /"history.h5"
+        self.path = self.path / "history.h5"
+        self.xmf_path = self.path.with_suffix(".xmf")
         self.datasets = []
-        
+        self._dataset_meta = {}  # tracks {"dtype": ..., "size": ...} for XDMF
+
     def initialize_file(self):
         if self.mpii.is_root and not self._initialized:
-            os.makedirs(self.path.parent,exist_ok=True)
+            os.makedirs(self.path.parent, exist_ok=True)
             with h5py.File(str(self.path), "w") as h5f:
                 mesh_group = h5f.create_group("runInfo")
                 mesh_group.attrs["software"] = np.bytes_(self.software)
                 mesh_group.attrs["version"] = np.bytes_(self.version)
-            
-    def create_dataset(self,name,buf_size,dtype=np.float64):
+                mesh_group.attrs["vsVersion"] = np.int32(3)
+            self._initialized = True
+
+    def create_dataset(self, name, buf_size, dtype=np.float64):
         if self.mpii.is_root:
             if name in self.datasets:
                 raise Exception(f"'{name}' already in history dataset")
             self.datasets.append(name)
+            self._dataset_meta[name] = {
+                "dtype": np.dtype(dtype),
+                "size": 0,
+            }
             with h5py.File(str(self.path), "a") as h5f:
                 timeGroupName = self.get_time_group_name(name)
                 mesh_group = h5f.create_group(timeGroupName)
                 mesh_group.attrs["vsType"] = np.bytes_("mesh")
                 mesh_group.attrs["vsKind"] = np.bytes_("rectilinear")
                 mesh_group.attrs["vsAxis0"] = np.bytes_("time")
-                
+                mesh_group.attrs["vsAxisLabels"] = np.bytes_("time")
+
                 mesh_group.create_dataset(
-                    "time", 
-                    shape=(0,), 
-                    maxshape=(None,), 
-                    chunks=(buf_size,), 
-                    dtype=dtype
-                    )
-                
-                # Create empty resizable variable dataset
+                    "time",
+                    shape=(0,),
+                    maxshape=(None,),
+                    chunks=(buf_size,),
+                    dtype=dtype,
+                )
+
                 dset_var = h5f.create_dataset(
-                    name, 
-                    shape=(0,), 
-                    maxshape=(None,), 
-                    chunks=(buf_size,), 
-                    dtype=dtype
-                    )
+                    name,
+                    shape=(0,),
+                    maxshape=(None,),
+                    chunks=(buf_size,),
+                    dtype=dtype,
+                )
                 dset_var.attrs["vsType"] = np.bytes_("variable")
                 dset_var.attrs["vsMesh"] = np.bytes_(timeGroupName)
-    
-    def get_time_group_name(self,name):
+                dset_var.attrs["vsCentering"] = np.bytes_("nodal")
+
+    def get_time_group_name(self, name):
         return f"timeSeries{name}"
-    
-    def save(self,name,data):
+
+    def _write_xmf_sidecar(self):
+        """Writes a relative-path history.xmf readable by both ParaView and VisIt."""
+        if not self.datasets:
+            return
+
+        h5_name = self.path.name  # relative path: "history.h5"
+
+        # Use the first dataset's time array as the shared X geometry if sizes match,
+        # or emit one Grid per dataset so differing lengths never crash ParaView/VisIt.
+        grid_blocks = []
+        for name in self.datasets:
+            meta = self._dataset_meta.get(name, {})
+            n_pts = meta.get("size", 0)
+            if n_pts == 0:
+                continue
+
+            np_dtype = meta.get("dtype", np.dtype(np.float64))
+            precision = np_dtype.itemsize
+            num_type = "Float" if np.issubdtype(np_dtype, np.floating) else "Int"
+            time_group = self.get_time_group_name(name)
+
+            grid_blocks.append(f"""    <Grid Name="{name}" GridType="Uniform">
+      <Topology TopologyType="Polyvertex" NumberOfElements="{n_pts}"/>
+      <Geometry GeometryType="X_Y">
+        <DataItem Dimensions="{n_pts}" NumberType="{num_type}" Precision="{precision}" Format="HDF">
+          {h5_name}:/{time_group}/time
+        </DataItem>
+        <DataItem Dimensions="{n_pts}" NumberType="{num_type}" Precision="{precision}" Format="HDF">
+          {h5_name}:/{name}
+        </DataItem>
+      </Geometry>
+      <Attribute Name="time" AttributeType="Scalar" Center="Node">
+        <DataItem Dimensions="{n_pts}" NumberType="{num_type}" Precision="{precision}" Format="HDF">
+          {h5_name}:/{time_group}/time
+        </DataItem>
+      </Attribute>
+      <Attribute Name="{name}" AttributeType="Scalar" Center="Node">
+        <DataItem Dimensions="{n_pts}" NumberType="{num_type}" Precision="{precision}" Format="HDF">
+          {h5_name}:/{name}
+        </DataItem>
+      </Attribute>
+    </Grid>""")
+
+        if not grid_blocks:
+            return
+
+        xml_content = f"""<?xml version="1.0" ?>
+<!DOCTYPE Xdmf SYSTEM "Xdmf.dtd" []>
+<Xdmf Version="3.0">
+  <Domain>
+{chr(10).join(grid_blocks)}
+  </Domain>
+</Xdmf>
+"""
+        with open(self.xmf_path, "w") as f:
+            f.write(xml_content)
+
+    def save(self, name, data):
         """Collective flush—reduces entire buffered vector across ranks at once."""
         data = to_cpu(data)  # file io on cpu
         timeGroupName = self.get_time_group_name(name)
@@ -98,18 +164,22 @@ class VizSchema1D(IO):
             with h5py.File(str(self.path), "a") as h5f:
                 dset_time = h5f[f"{timeGroupName}/time"]
                 dset_var = h5f[name]
-    
+
                 old_size = dset_time.shape[0]
                 new_size = old_size + n_samples
-                
+
                 dset_time.resize((new_size,))
                 dset_var.resize((new_size,))
-                
+
                 dset_time[old_size:new_size] = x0
                 dset_var[old_size:new_size] = x1
-    
+
+            self._dataset_meta[name]["size"] = new_size
+            self._write_xmf_sidecar()
+
     def on_exit(self):
-        self.save()
+        if self.mpii.is_root:
+            self._write_xmf_sidecar()
 
 class OpenPMD(IO):
     def __init__(self, **kw):
