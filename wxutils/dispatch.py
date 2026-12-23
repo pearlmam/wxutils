@@ -7,7 +7,7 @@ import re
 from pathlib import Path
 
 try:
-    from dmanage.dispatch import SubProcEngine, Dispatcher,get_dispatch_proxy
+    from dmanage.dispatch import SubProcEngine, Dispatcher,get_dispatch_proxy,load_job_config
     from dmanage._compat import pyro_behavior,pyro_expose
 except ImportError:
     raise ImportError("Package 'dmanage' must be installed to use the dispatch module. Install using pip install wxutils[dmanage]")
@@ -103,7 +103,7 @@ def main(args=None):
     from argparse import ArgumentParser
     try:
         import Pyro5.api
-        defaultPyroDispatchHost = "localhost"
+        defaultPyroDispatchHost = "127.0.0.1"
         defaultPyroDispatchPort = 44444
         defaultPyroDispatchName = "ProxyDispatch"
 
