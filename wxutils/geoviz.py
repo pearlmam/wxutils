@@ -147,10 +147,6 @@ def plot_impl_trimesh(grid, func,fig=1,clear=True):
         # Optional: check if the mesh is valid
         print(mesh.is_watertight)
 
-import numpy as np
-from skimage import measure
-import trimesh
-
 
 def save_contours_to_vtk(contours_xz, path="output_outline.vtk", mode="lines"):
     """
