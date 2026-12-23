@@ -269,10 +269,20 @@ class OpenPMD(IO):
                 comp_global_shape = [int(s) for s in data_formatted.shape]
             component = mesh[comp_name]
             component.position = position  
-            component.reset_dataset(opmd.Dataset(data_formatted.dtype, comp_global_shape))
-        
-            local_slice = tuple(slice(off, off + size) for off, size in zip(local_offset, data_formatted.shape))
-            component[local_slice] = data_formatted
+            
+            # the extra dtype stuff used to handle edge case using dispatch, mpi, and hopfunnel rotAngle=-45
+            canonical_dtype = np.dtype(data_formatted.dtype.type)
+            if data_formatted.dtype is not canonical_dtype:
+                data_formatted = data_formatted.view(canonical_dtype)
+            if not data_formatted.flags.c_contiguous:
+                data_formatted = np.ascontiguousarray(data_formatted)
+            
+            pmd_dtype = opmd.determine_datatype(data_formatted.dtype)
+            component.reset_dataset(opmd.Dataset(pmd_dtype, comp_global_shape))
+            
+            offset = [int(off) for off in local_offset]
+            extent = [int(s) for s in data_formatted.shape]
+            component.store_chunk(data_formatted, offset, extent)
     
         # it.close()   # dont close so that additional fields can be added to the iteration
         self.series.flush()
