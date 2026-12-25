@@ -13,13 +13,14 @@ jobs:
         shell: bash -el {0}
 
     steps:
-      - uses: actions/checkout@v4
+      - uses: actions/checkout@v7
 
       - name: Set up Conda with WarpX
         uses: conda-incubator/setup-miniconda@v3
         with:
           auto-update-conda: true
           channels: conda-forge
+          conda-remove-defaults: true
           channel-priority: strict
           python-version: "3.12"
           activate-environment: test-env
