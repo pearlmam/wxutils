@@ -1,6 +1,6 @@
 # -*- coding: utf-8 -*-
 
-
+import os
 import matplotlib.pyplot as plt
 import matplotlib as mpl
 from matplotlib.backend_bases import NavigationToolbar2
@@ -21,13 +21,18 @@ colors = 'brgk'
 __all__ = ["InSituMPL","InSituParticles","InSituFigure"]
 
 class InSituMPL(CallbackBase):
-    def __init__(self,backend='QtAgg',**kw):
-        self.backend=backend
-        self.rate = kw.pop("rate",1)
+    def __init__(self, backend=None, **kw):
+        self.backend = backend
+        self.rate = kw.pop("rate", 1)
         self.Figs = []
-        self.syncVars = kw.pop("syncVars",[])
+        self.syncVars = kw.pop("syncVars", [])
+
         if mpit.get_rank() == 0:
-            mpl.use(self.backend)
+            if self.backend is not None:
+                mpl.use(self.backend)
+            elif not os.environ.get("DISPLAY") and not os.environ.get("WAYLAND_DISPLAY"):
+                mpl.use("Agg")
+            print(mpl.get_backend())
             plt.ion()
     
     def pre_initialize(self,sim):

@@ -289,8 +289,9 @@ delete_diagnostics(ignore_list=['geo','*.pvsm'])
 # geo.gen_vtk(enhanceFactor=2.0)
 ##### pre initialization
 
-plotter = InSituMPL()
+
 if real_time_plotting:
+    plotter = InSituMPL(backend="qtagg")
     particleIS = InSituParticles(electrons,aspect_ratio='equal')
     plotter.add_fig(particleIS)
     plotter.pre_initialize(sim)
@@ -324,4 +325,5 @@ if mpit.get_rank() == 0:
     print(f"Execution time: {exec_time:0.2f}", flush=True)
 
 # time.sleep(3)
-plotter.close()
+if real_time_plotting:
+    plotter.close()
