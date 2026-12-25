@@ -20,12 +20,14 @@ jobs:
         with:
           auto-update-conda: true
           channels: conda-forge
+          channel-priority: strict
           python-version: "3.12"
+          activate-environment: test-env
           use-only-tar-bz2: true
 
       - name: Install WarpX and test dependencies
         run: |
-          conda install -y warpx pytest numpy matplotlib h5py
+          conda install -y --override-channels -c conda-forge warpx pytest numpy matplotlib h5py
           pip install --no-deps -e .
 
       - name: Run all tests
