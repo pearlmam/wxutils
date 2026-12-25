@@ -4,7 +4,6 @@
 
 import os
 from pathlib import Path
-from mpi4py import MPI as mpi
 
 import numpy as np
 from pywarpx import particle_containers, picmi,callbacks
@@ -55,7 +54,7 @@ class SecondaryEmission(CallbackBase):
         self.sigma_theta_rad = np.deg2rad(self.sigma_theta_deg)
         self.Uemit = energy_to_velocity(self.sec_emit_energy,self.species1.mass,relativistic=self.relativistic)  # depriciated
         
-        self.rank = mpi.COMM_WORLD.Get_rank()
+        self.rank = mpit.get_rank()
         self.lev = 0
         
         

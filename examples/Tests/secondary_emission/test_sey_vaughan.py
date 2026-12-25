@@ -15,7 +15,7 @@ from wxutils.diag.insitu import InSituMPL,InSituParticles
 from wxutils.diag import hist,io,field
 # from wxutils.diag.field import Diagnostic2D
 from wxutils.utils import delete_diagnostics,save_pywarpx_inputs
-from dmanage.dispatch import load_job_config
+
 import wxutils.mpitools as mpit
 import wxutils.memory as memory
 
@@ -70,7 +70,6 @@ max_steps = 500
 ##########################
 # Dependent Variable calculation
 ##########################
-# load_job_config()    # supports injecting parameters from WarpXDispatchDaemon
 dx = lx/nx
 dz = lz/nz
 lower_bound  = [-lx/2, 0.0]
@@ -165,7 +164,7 @@ eb = picmi.EmbeddedBoundary(
     implicit_function=f"z-{lz-dz}",
     potential=anodeVoltage,
     cover_multiple_cuts=1,
-    particle_boundary_condition = "Absorbing"
+    # particle_boundary_condition = "Absorbing"
     )
 
 ##########################
