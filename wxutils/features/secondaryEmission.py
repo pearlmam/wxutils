@@ -39,7 +39,7 @@ class SecondaryEmission(CallbackBase):
         self.rhoSurfName = kw.pop("rhoSurf","rho_surf")
         self.wThresh = kw.pop("wThresh",1e-5)
         self.backend = kw.pop("backend","cupy") # 'cupy' will fallback to numpy if on cpu
-        self.dep_method = kw.pop("dep_method","warpx")
+        self.dep_method = kw.pop("dep_method",None)
         self.dep_sink = kw.pop("dep_sink",None)
         self.dep_nudge_n = kw.pop("dep_nudge_n",None)
         self.dep_split_spread = kw.pop("dep_split_spread",None)
@@ -64,51 +64,57 @@ class SecondaryEmission(CallbackBase):
         self.sim = sim
         callbacks.installcallback("beforeInitEsolve", self.post_initialize)
         callbacks.installafterstep(self.gen_secondary)
-        callbacks.installcallback("afterdeposition",self.add_surface_charge)
-        extra_attrs = {"nx":0.0,"nz":0.0}
-        self.surface_species0 = picmi.Species(name="surface_species0",
-                                        mass = self.species0.mass,
-                                        charge = self.species0.charge,
-                                        warpx_save_particles_at_eb=False,
-                                        warpx_add_real_attributes = extra_attrs,
-                                        )
-        self.surface_species1 = picmi.Species(name="surface_species1",
-                                        mass = self.species1.mass,
-                                        charge = -self.species1.charge,
-                                        warpx_save_particles_at_eb=False,
-                                        warpx_add_real_attributes = extra_attrs,
-                                        )
-        layout = picmi.PseudoRandomLayout(n_macroparticles_per_cell=1, grid=self.sim.solver.grid)
-        sim.add_species(self.surface_species0,layout=layout)
-        sim.add_species(self.surface_species1,layout=layout)
-        self.deposit = Deposit(sim=self.sim,
-                               rho=self.rhoSurfName,
-                               species=[self.surface_species0,self.surface_species1],
-                               method=self.dep_method,
-                               sink=self.dep_sink,
-                               persistent_charge=True,
-                               nudge_n=self.dep_nudge_n,
-                               split_spread=self.dep_split_spread,
-                               split_weights=self.dep_split_weights,
-                               debug = self.dep_debug,
-                               manual_deposit=True,
-                               )
+        
+        if self.dep_method:
+            callbacks.installcallback("afterdeposition",self.add_surface_charge)
+            extra_attrs = {"nx":0.0,"nz":0.0}
+            self.surface_species0 = picmi.Species(name="surface_species0",
+                                            mass = self.species0.mass,
+                                            charge = self.species0.charge,
+                                            warpx_save_particles_at_eb=False,
+                                            warpx_add_real_attributes = extra_attrs,
+                                            )
+            self.surface_species1 = picmi.Species(name="surface_species1",
+                                            mass = self.species1.mass,
+                                            charge = -self.species1.charge,
+                                            warpx_save_particles_at_eb=False,
+                                            warpx_add_real_attributes = extra_attrs,
+                                            )
+            layout = picmi.PseudoRandomLayout(n_macroparticles_per_cell=1, grid=self.sim.solver.grid)
+            sim.add_species(self.surface_species0,layout=layout)
+            sim.add_species(self.surface_species1,layout=layout)
+            
+            self.deposit = Deposit(sim=self.sim,
+                                   rho=self.rhoSurfName,
+                                   species=[self.surface_species0,self.surface_species1],
+                                   method=self.dep_method,
+                                   sink=self.dep_sink,
+                                   persistent_charge=True,
+                                   nudge_n=self.dep_nudge_n,
+                                   split_spread=self.dep_split_spread,
+                                   split_weights=self.dep_split_weights,
+                                   debug = self.dep_debug,
+                                   manual_deposit=True,
+                                   )
     def post_initialize(self):
         self.xp, _ = load_cupy()
         self.rng = self.xp.random.default_rng()
-        self.sey = NumericalSEY(self.sey_energy_max,self.sey_energy_thresh,backend=self.backend)
+        self.sey = NumericalSEY(self.sey_yield_max,self.sey_energy_max,self.sey_energy_thresh,backend=self.backend)
+        # self.sey = lambda x: np.full_like(x, 0.1)
         self.get_impact_energy = ImpactEnergyCalculator(self.species0.mass,backend=self.backend)
-        self.rhoSurf = self.initialize_surface_rho(self.rhoSurfName)
-        self.rho = self.sim.fields.get("rho_fp",level=self.lev)
         self.species1_pc = self.sim.particles.get(self.species1.name)
-        self.surface_species0_pc = self.sim.particles.get(self.surface_species0.name)
-        self.surface_species1_pc = self.sim.particles.get(self.surface_species1.name)
         self.buffer = particle_containers.ParticleBoundaryBufferWrapper()
         self.bufferVars = ["x","z","ux","uz","nx","nz","w","deltaTimeScraped"]
         self.setup_diagnostics()
         if self.dumprate is not None and self.saveloc is not None:
             os.makedirs(self.saveloc,exist_ok=True)
             self.dumprate = int(self.dumprate)
+            
+        if self.dep_method:
+            self.rho = self.sim.fields.get("rho_fp",level=self.lev)
+            self.rhoSurf = self.initialize_surface_rho(self.rhoSurfName)
+            self.surface_species0_pc = self.sim.particles.get(self.surface_species0.name)
+            self.surface_species1_pc = self.sim.particles.get(self.surface_species1.name)
             
     def initialize_surface_rho(self,name="rho_surf"):
         if self.sim.fields.has(name,self.lev):
@@ -128,7 +134,7 @@ class SecondaryEmission(CallbackBase):
 
     def _gen_secondary(self,x,z,y,ux,uz,uy,nx,nz,ny,w,delta_t):
         eng = self.get_impact_energy(ux,uz)
-        nSec = self.sey_yield_max*self.sey(eng)
+        nSec = self.sey(eng)
         
         wSec = w*nSec
         I = (wSec>self.wThresh)
@@ -149,16 +155,18 @@ class SecondaryEmission(CallbackBase):
             w=wSec,
             unique_particles=True
         )  
-        # clear particles first so surface species for that timestep are dumped
-        self.surface_species0_pc.clear_particles()
-        self.surface_species1_pc.clear_particles()
-        # Determine charge
-        self.surface_species0_pc.add_particles(x=to_cpu(x),z=to_cpu(z),w=to_cpu(w),nx=to_cpu(nx),nz=to_cpu(nz) )  
-        self.surface_species1_pc.add_particles(x=to_cpu(x[I]),z=to_cpu(z[I]),w=wSec,nx=to_cpu(nx[I]),nz=to_cpu(nz[I]))
-        self.deposit.deposit_charge()
         
+        if self.dep_method:
+            # clear particles first so surface species for that timestep are dumped
+            self.surface_species0_pc.clear_particles()
+            self.surface_species1_pc.clear_particles()
+            # Determine charge
+            self.surface_species0_pc.add_particles(x=to_cpu(x),z=to_cpu(z),w=to_cpu(w),nx=to_cpu(nx),nz=to_cpu(nz) )  
+            self.surface_species1_pc.add_particles(x=to_cpu(x[I]),z=to_cpu(z[I]),w=wSec,nx=to_cpu(nx[I]),nz=to_cpu(nz[I]))
+            self.deposit.deposit_charge()
         
         if self.debug:
+            # charge_dep = self.surface_species1_pc.sum_particle_charge(self.lev) + self.surface_species0_pc.sum_particle_charge(self.lev)
             step = self.sim.extension.warpx.getistep(self.lev)
             ranks = 1 if mpit.enabled() else 0 
             angles = self.xp.rad2deg(self.xp.arctan2(uzSec, uxSec))
@@ -167,16 +175,29 @@ class SecondaryEmission(CallbackBase):
             eng_mean = eng_emit.mean()
             eng_std = eng_emit.std()
             # self.avg_sey.log(nSec.sum(),self.sim.extension.warpx.gett_new(self.lev),count=nSec.size)
-            mpit.mpi_print("##########  Secondary Emissiot Debug: Step %i  #######\n"%step)
+            mpit.mpi_print("##########  Secondary Emission Debug: Step %i  #######\n"%step)
             mpit.mpi_print(f"N Secondaries Avg: {nSec.mean()}",ranks=ranks)
+            mpit.mpi_print(f"Total weight ratio: {wSec.sum()/w.sum()}")
+            # mpit.mpi_print(f"Total Charge Deposited: {charge_dep}",ranks=ranks)
+            mpit.mpi_print(f"primary energies: {eng.mean()} +- {eng.std()}",ranks=ranks)
             mpit.mpi_print(f"emission energies: {eng_mean} +- {eng_std}",ranks=ranks)
             mpit.mpi_print(f"emission angles: {ang_mean} +- {ang_std}",ranks=ranks)
+            mpit.mpi_print(f"Particles below weight: {len(w)-len(wSec)}")
+            mpit.mpi_print(f"Number of Particles: {self.species1_pc.number_of_particles()}")
+            # mpit.mpi_print(f"z-position: {z}")
+            
+            
 
     def gen_secondary(self):
         name = self.species0.name
         boundary = self.boundary
         x,z,ux,uz,nx,nz,w,delta_t = self.get_buffer_data(name,boundary,variables=self.bufferVars)
-        I = self.mask(x, z) if self.mask is not None else True
+        # normal = self.get_boundary_normal()
+        # if normal is not None:
+        #     # Overwrite the incorrect normals for domain boundaries
+        #     nx = np.full_like(x, normal[0])
+        #     nz = np.full_like(z, normal[1])
+        I = self.mask(x, z) if self.mask is not None else slice(None)
         self._gen_secondary(x[I], z[I], None, ux[I], uz[I], None, nx[I], nz[I], None, w[I], delta_t[I])
         
     def add_surface_charge(self):
@@ -193,6 +214,38 @@ class SecondaryEmission(CallbackBase):
             path = saveloc /Path("avgSEY")
             #self.avg_sey = Diagnostic1D(path,interval=self.dumprate,reduce_op="mean")
 
+    def get_boundary_normal(self):
+        # Inward-pointing unit normals for 2D (x, z) or RZ (r, z)
+        normals_2d = {
+            "x_lo": (1, 0),
+            "x_hi": (-1, 0),
+            "r_lo": (1, 0),
+            "r_hi": (-1, 0),
+            "z_lo": (0, 1),
+            "z_hi": (0, -1),
+        }
+    
+        # Inward-pointing unit normals for 3D (x, y, z)
+        normals_3d = {
+            "x_lo": (1, 0, 0),
+            "x_hi": (-1, 0, 0),
+            "y_lo": (0, 1, 0),
+            "y_hi": (0, -1, 0),
+            "z_lo": (0, 0, 1),
+            "z_hi": (0, 0, -1),
+        }
+    
+        # Adjust this condition to match how your class tracks dimensionality
+        # e.g., getattr(self, "dim", 2) == 3 or "y" in self.boundary
+        if getattr(self, "dim", 2) == 3:
+            normals = normals_3d
+        else:
+            normals = normals_2d
+    
+        try:
+            return normals.get(self.boundary)
+        except KeyError:
+            raise ValueError(f"Unknown boundary: {self.boundary!r}")
 ###### secondary emission models
 # NOTE: numba is slower than numpy at this point in the hop funnel
 try:
@@ -205,7 +258,7 @@ except ImportError:
         return lambda fn: fn
   
 class NumericalSEY:
-    def __init__(self, Emax, Eth, backend="auto"):
+    def __init__(self, yield_max,Emax, Eth, backend="auto"):
         """
         Calculates secondary electron emission yield (SEY).
         Binds execution targets during __init__ for zero-branch runtime calls.
@@ -214,7 +267,7 @@ class NumericalSEY:
         self.HAS_CUPY = self.xp.__name__ == 'cupy'
         self.Emax = float(Emax)
         self.Eth = float(Eth)
-
+        self.yield_max = yield_max
         # 1. Resolve active engine once during instantiation
         requested = backend.lower()
         if requested == 'auto':
@@ -297,7 +350,7 @@ class NumericalSEY:
         return out
 
     def __call__(self, x):
-        return self._run(x)
+        return self.yield_max*self._run(x)
 
 
 class ImpactEnergyCalculator:
