@@ -542,7 +542,9 @@ class Deposit(CallbackBase):
                 string += "Lost Particles = %i\n"%(num_lost)
                 #mpit.mpi_print("Lost Particles = %i"%(num_lost))
             if (weights is not None) and (dep_weights is not None) and q:
-                cell_area = self.xp.prod(self.xp.array(self.grid_info.dxyz[:self.grid_info.dims]))
+                lev_info = self.get_lev_info(lev)
+                dx,dz = lev_info.dxyz
+                cell_area = self.xp.prod(self.xp.array(self.xp.array([dx,dz])))
                 q_eff = q  / cell_area
                 Qin = weights.sum() * q_eff
                 Qout = self.xp.array([w.sum() for w in dep_weights]).sum() 
