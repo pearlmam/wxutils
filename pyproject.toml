@@ -42,6 +42,13 @@ geoviz = [
   "scikit-image",   
   ]
 
+[tool.pytest.ini_options]
+testpaths = ["tests", "examples/Tests/test_examples.py"]
+python_files = ["test_*.py"]
+norecursedirs = ["helpers"]
+markers = [
+    "warpx: marks tests that require WarpX (deselect with '-m \"not warpx\"')",
+]
 
 [project.scripts]
 warpx-dispatch = "wxutils.dispatch:main"

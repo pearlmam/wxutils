@@ -19,7 +19,7 @@ constants = picmi.constants
 host= '127.0.0.1'
 port = 44444
 script_dir = Path(__file__).parent.resolve()
-model_path = script_dir / "test_model/test_model.py"
+model_path = script_dir / "helpers/test_model/test_model.py"
 
 run_base_dir = script_dir / "data/"
 job_parameters = [{'epsilon0':constants.ep0, 'epsilon1':constants.ep0*10},
@@ -44,7 +44,7 @@ def wait_for_jobs(dispatch, timeout=30.0, poll_interval=0.1):
         time.sleep(poll_interval)
 
 @pytest.fixture
-def dispatch_rpc_uri():  # or use request.param / a fixed value
+def dispatch_rpc_uri(tmp_path):  # or use request.param / a fixed value
     """Start a local Pyro5 daemon hosting a configured WarpXDispatcher."""
     if not HAS_PYRO5:
         pytest.skip("Pyro5 is not installed")
@@ -53,7 +53,7 @@ def dispatch_rpc_uri():  # or use request.param / a fixed value
     register_core_serializers()
 
     # Pass your parameter(s) when instantiating
-    dispatcher = WarpXDispatcher(run_base_dir=run_base_dir)  # <-- your args here
+    dispatcher = WarpXDispatcher(run_base_dir=tmp_path)  # <-- your args here
 
     daemon = Pyro5.api.Daemon(host="127.0.0.1", port=44444)
     uri = daemon.register(dispatcher, objectId="ProxyDispatch")
@@ -68,10 +68,9 @@ def dispatch_rpc_uri():  # or use request.param / a fixed value
         thread.join(timeout=2)
         daemon.close()
 
-def test_dispatch():
+def test_dispatch(tmp_path):
     """Local (non-RPC) dispatch test."""
-    shutil.rmtree(run_base_dir, ignore_errors=True)
-    dispatch = WarpXDispatcher(run_base_dir=run_base_dir)
+    dispatch = WarpXDispatcher(run_base_dir=tmp_path)
     dispatch.set_poll_interval(1.0)
     for job_parameter in job_parameters:
         dispatch.create_job(model_path, job_params=job_parameter, nc=1)
@@ -85,7 +84,6 @@ def test_dispatch():
     
 def test_dispatch_rpc(dispatch_rpc_uri):
     """Test dispatch over Pyro5 RPC without dmanage-factory."""
-    shutil.rmtree(run_base_dir, ignore_errors=True)
     with Pyro5.api.Proxy(dispatch_rpc_uri) as dispatch:
         dispatch.set_poll_interval(1.0)
 

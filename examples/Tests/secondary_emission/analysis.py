@@ -58,7 +58,7 @@ with h5py.File(filename, 'r') as f:
     #print(list(f.keys()))
     
     # Load a dataset into a NumPy array
-    anodeCurrent = f['anodeCurrent'][()]
+    anodeCurrent = f['ebCurrent'][()]
     cathodeCurrent = f['cathodeCurrent'][()]
     anodeCurrentSS = anodeCurrent[-int(len(anodeCurrent)/2):]        # steady state
     cathodeCurrentSS = cathodeCurrent[-int(len(cathodeCurrent)/2):]  # steady state

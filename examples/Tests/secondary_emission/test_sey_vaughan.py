@@ -26,7 +26,7 @@ def ramp_step_exp(riseTime):
     return f"max(min(t/{riseTime},1.0),0.0)"
 
 constants = picmi.constants
-real_time_plotting = True
+real_time_plotting = False
 
 ##########################
 # Funnel Inputs
@@ -161,12 +161,12 @@ solver = picmi.ElectrostaticSolver(
 ##########################
 # add geometry
 ##########################   
-# eb = picmi.EmbeddedBoundary(
-#     implicit_function=geo.gen_eb_exp(),
-#     potential=geo.gen_eb_potential(cathodeVoltage,anodeVoltage,hopVoltage),
-#     cover_multiple_cuts=1,
-#     particle_boundary_condition = "Transparent"
-#     )
+eb = picmi.EmbeddedBoundary(
+    implicit_function=f"z-{lz-dz}",
+    potential=anodeVoltage,
+    cover_multiple_cuts=1,
+    particle_boundary_condition = "Absorbing"
+    )
 
 ##########################
 # setup features
@@ -186,7 +186,7 @@ secEmit = SecondaryEmission(
     sigma_energy = sec_emit_energy*0.0,
     sigma_theta_deg = 0.0,
     mask=None,
-    boundary="z_hi",
+    boundary="eb",
     dumprate=diagnostic_intervals,
     dep_method = None,
     # dep_method = "warpx",
@@ -241,6 +241,15 @@ anodeCurrent = hist.CurrentAbs(
     io=hist_io,
     mask = None
     )
+ebCurrent = hist.CurrentAbs(
+    name='ebCurrent',
+    species=electrons, 
+    boundary=["eb"],
+    save_period=diagnostic_intervals,
+    io=hist_io,
+    mask = None
+    )
+
 
 cathodeCurrent = hist.CurrentAbs(
     name='cathodeCurrent',
@@ -259,7 +268,7 @@ sim = picmi.Simulation(
     max_steps=max_steps,
     verbose=False,
     time_step_size=dt,
-    # warpx_embedded_boundary=eb,
+    warpx_embedded_boundary=eb,
     #warpx_amrex_the_arena_is_managed=1,
     # warpx_load_balance_intervals = "200:200, 500:500, 10000:10000, 50000::50000"
     #warpx_load_balance_intervals = "300::300"
@@ -289,6 +298,7 @@ if real_time_plotting:
 
 secEmit.pre_initialize(sim)
 anodeCurrent.pre_initialize(sim)
+ebCurrent.pre_initialize(sim)
 cathodeCurrent.pre_initialize(sim)
 memory.setup_buffer_manager(sim,clear_period=1)
 save_pywarpx_inputs()

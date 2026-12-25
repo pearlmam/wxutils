@@ -1,0 +1,32 @@
+name: Tests
+
+on:
+  push:
+    branches: [main]
+  pull_request:
+
+jobs:
+  test:
+    runs-on: ubuntu-latest
+    defaults:
+      run:
+        shell: bash -el {0}
+
+    steps:
+      - uses: actions/checkout@v4
+
+      - name: Set up Conda with WarpX
+        uses: conda-incubator/setup-miniconda@v3
+        with:
+          auto-update-conda: true
+          channels: conda-forge
+          python-version: "3.12"
+          use-only-tar-bz2: true
+
+      - name: Install WarpX and test dependencies
+        run: |
+          conda install -y warpx pytest numpy matplotlib h5py
+          pip install --no-deps -e .
+
+      - name: Run all tests
+        run: pytest -v

@@ -229,3 +229,28 @@ cython_debug/
 marimo/_static/
 marimo/_lsp/
 __marimo__/
+
+
+# generic datafiles
+*.vtk
+
+# visualization files
+*.session*
+visitlog.py
+
+# datafiles
+*.h5
+*bp5
+*.mtx
+*.pmd
+
+
+# warpx files
+*Backtrace.*
+diags/
+warpx_used_inputs
+pywarpx_used_inputs.json
+
+# random
+nohup.out
+
