@@ -1,6 +1,5 @@
 # -*- coding: utf-8 -*-
 import pytest
-import shutil
 import threading
 import time
 try:
@@ -9,8 +8,10 @@ try:
 except ImportError:
     HAS_PYRO5 = False
     pass
-#from pathlib import Path
+
+pytest.importorskip("dmanage", reason="dmanage is not installed")
 from wxutils.dispatch import WarpXDispatcher
+
 from pywarpx import picmi
 from pathlib import Path
 
@@ -48,9 +49,6 @@ def dispatch_rpc_uri(tmp_path):  # or use request.param / a fixed value
     """Start a local Pyro5 daemon hosting a configured WarpXDispatcher."""
     if not HAS_PYRO5:
         pytest.skip("Pyro5 is not installed")
-
-    from dmanage.utils.serializers import register_core_serializers
-    register_core_serializers()
 
     # Pass your parameter(s) when instantiating
     dispatcher = WarpXDispatcher(run_base_dir=tmp_path)  # <-- your args here
