@@ -25,7 +25,7 @@ class CurrentAbs(Diagnostic1D):
         else:
             self.boundaryList = boundary
         self.mask = kw.pop("mask",None)
-        self.reduce_op = mpit.mpi.SUM
+        self.reduce_op = mpit.mpi.SUM if mpit.enabled() else None
         self.speciesList = [set_species_params(_species,self.boundaryList) for _species in self.speciesList]
         self.dump_at_step_zero = False
         self.lev = 0
