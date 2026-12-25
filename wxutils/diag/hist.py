@@ -62,7 +62,6 @@ class CurrentAbs(Diagnostic1D):
                         I = self.mask(x_tile, z_tile)
                         w += w_tile[I].sum()
             q += w * species.charge
-
         t = self.sim.extension.warpx.gett_new(self.lev)
         dt = self.sim.extension.warpx.getdt(self.lev)
         return t, q / dt
@@ -75,10 +74,6 @@ class CurrentAbs(Diagnostic1D):
     
     
     def log(self):
-        x0,x1 = self.get()
-
-        self.data[0, self.log_step] = x0
-        self.data[1, self.log_step] = x1
         super().log()
     
     def save(self):
