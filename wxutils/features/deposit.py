@@ -43,8 +43,6 @@ class Deposit(CallbackBase):
         
     def pre_initialize(self,sim):
         callbacks.installcallback("beforeInitEsolve", self.post_initialize)
-        if not self.manual_deposit:
-            callbacks.installcallback("afterdeposition", self.deposit_charge)
         self.sim = sim
         if (self.speciesList is None):
             if (self.sim.species is not None):
@@ -53,17 +51,26 @@ class Deposit(CallbackBase):
                 raise TypeError("There are no species to deposit")
         
     def post_initialize(self):
-        self.xp,_ = load_cupy()
-        self.rho = self.sim.fields.get("rho_fp",level=self.lev)  # reference field to create field if needed
-        self.rho = self._create_scaler_field(self.rhoName,self.rho)  # grabs or creates field
+        self.xp, _ = load_cupy()
+        self.rho = self.sim.fields.get("rho_fp", level=self.lev)
+        self.rho = self._create_scaler_field(self.rhoName, self.rho)
         self._rho = self._initialize_rho_temp()
         self.geom = self.sim.extension.warpx.Geom(self.lev)
-        self.species_pc = [self.sim.particles.get(species.name) for species in self.speciesList]
-        # self.species_pcw = [particle_containers.ParticleContainerWrapper(species.name) for species in self.speciesList]
-        self.pcVars = ["x","z","w"]
+
+        available_species = [s.name for s in self.sim.species]
+        self.species_pc = []
+        for species in self.speciesList:
+            if species.name not in available_species:
+                raise ValueError(
+                    f"Species '{species.name}' not found in WarpX simulation. "
+                    f"Available species: {available_species}"
+                )
+            self.species_pc.append(self.sim.particles.get(species.name))
+
+        self.pcVars = ["x", "z", "w"]
         self._bind_method()
-        
-        callbacks.installcallback("afterdeposition", self.deposit_charge)
+        if not self.manual_deposit:
+            callbacks.installcallback("afterdeposition", self.deposit_charge)
         
     
     def _initialize_rho_temp(self):
@@ -139,10 +146,41 @@ class Deposit(CallbackBase):
         self._rho.set_val(0.0)
         self._deposit_charge()
         self._rho.sum_boundary(self.geom.periodicity())
-        # self._rho.fill_boundary(self.geom.periodicity()) # not needed?
+        self._rho.fill_boundary(self.geom.periodicity()) # not needed?
+        
+        if self.debug:
+            # -------------------------------------------------------------
+            warpx_rho_mf = self.sim.fields.get("rho_fp", level=self.lev)
+            ng_m = self._rho.n_grow_vect
+            ng_t = warpx_rho_mf.n_grow_vect
+            print(
+                f"self._rho: ng={ng_m}, ix={self._rho.box_array().ix_type()} | "
+                f"rho_fp: ng={ng_t}, ix={warpx_rho_mf.box_array().ix_type()}",
+                flush=True,
+            )
+            for mfi in self._rho:
+                mine = self._rho.array(mfi).to_xp()
+                theirs = warpx_rho_mf.array(mfi).to_xp()
+                sm_x = slice(ng_m[0], -ng_m[0]) if ng_m[0] > 0 else slice(None)
+                sm_z = slice(ng_m[1], -ng_m[1]) if ng_m[1] > 0 else slice(None)
+                st_x = slice(ng_t[0], -ng_t[0]) if ng_t[0] > 0 else slice(None)
+                st_z = slice(ng_t[1], -ng_t[1]) if ng_t[1] > 0 else slice(None)
+                m_v = mine[sm_x, sm_z, 0, 0]
+                t_v = theirs[st_x, st_z, 0, 0]
+                diff = m_v - t_v
+                print(
+                    f"  tile {mfi.index}: max|mine|={float(self.xp.max(self.xp.abs(m_v))):.6e}, "
+                    f"max|theirs|={float(self.xp.max(self.xp.abs(t_v))):.6e}, "
+                    f"max|diff|={float(self.xp.max(self.xp.abs(diff))):.6e}, "
+                    f"sum_mine={float(self.xp.sum(m_v)):.6e}, "
+                    f"sum_theirs={float(self.xp.sum(t_v)):.6e}",
+                    flush=True,
+                )
+            # -------------------------------------------------------------
+        
         if self.persistent_charge:
             self.rho.saxpy(1.0, self._rho, 0, 0, 1, 0)
-            
+        
     def warpx_deposit_charge(self,):
         #mpit.mpi_print(f"shape: {self.rho.shape}",ranks="all")
         for species_pc in self.species_pc:
@@ -232,7 +270,6 @@ class Deposit(CallbackBase):
         self.xp.add.at(fab_view, (i + 1, j), w10)
         self.xp.add.at(fab_view, (i, j + 1), w01)
         self.xp.add.at(fab_view, (i + 1, j + 1), w11)
-        
         if self.debug:
             dep_weights=[w00,w01,w10,w11]
             self._debug_weights(weights=w,dep_weights=dep_weights,valid=None, q=q, lev=lev)
