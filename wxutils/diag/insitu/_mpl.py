@@ -32,7 +32,6 @@ class InSituMPL(CallbackBase):
                 mpl.use(self.backend)
             elif not os.environ.get("DISPLAY") and not os.environ.get("WAYLAND_DISPLAY"):
                 mpl.use("Agg")
-            print(mpl.get_backend())
             plt.ion()
     
     def pre_initialize(self,sim):
