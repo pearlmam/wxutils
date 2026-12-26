@@ -245,41 +245,46 @@ class OpenPMD(IO):
     
         #### setup mesh geometry
         if ndim == 2:
-            local_offset = [local_offset[0], 0, local_offset[1]]
-            global_offset = [global_offset[0], 0, global_offset[1]]
-            dxyz = [dxyz[0], 1.0, dxyz[1]]
-            position = [pos_val, 0.0, pos_val]  
+            # Match WarpX 2D C-order layout: (Nz, Nx) with axis_labels ['z', 'x']
+            local_offset = [local_offset[1], local_offset[0]]
+            global_offset = [global_offset[1], global_offset[0]]
+            dxyz = [dxyz[1], dxyz[0]]
+            position = [pos_val, pos_val]
+            mesh.axis_labels = ['z', 'x']
         else:
             raise ValueError(f"Unsupported data dimension: {ndim}")
-    
+
         mesh.grid_spacing = dxyz
         mesh.grid_global_offset = global_offset
         mesh.data_order = 'C'
-        mesh.axis_labels = ['x', 'y', 'z']
-    
+
         #### write the data
         for comp_name, comp_data in data_dict.items():
+            # Zero-copy transpose view for F-contiguous (Nx, Nz) -> C-contiguous (Nz, Nx)
             data_formatted = self._format_array_shape(comp_data)
+
             # Detect dataset shape PER COMPONENT
             if user_global_shape is not None:
                 g_shape = [g - 1 for g in user_global_shape] if to_center else list(user_global_shape)
-                comp_global_shape = [g_shape[0], 1, g_shape[1]] if ndim == 2 else g_shape
+                comp_global_shape = [g_shape[1], g_shape[0]] if ndim == 2 else g_shape
             else:
-                # Auto-detect directly from this component's formatted array
                 comp_global_shape = [int(s) for s in data_formatted.shape]
+
             component = mesh[comp_name]
-            component.position = position  
-            
-            # the extra dtype stuff used to handle edge case using dispatch, mpi, and hopfunnel rotAngle=-45
+            component.position = position
+
+            # Canonical dtype view (no copy if already matching)
             canonical_dtype = np.dtype(data_formatted.dtype.type)
             if data_formatted.dtype is not canonical_dtype:
                 data_formatted = data_formatted.view(canonical_dtype)
+
+            # Only copies if not already C-contiguous (skipped for F-order input after .T)
             if not data_formatted.flags.c_contiguous:
                 data_formatted = np.ascontiguousarray(data_formatted)
-            
+
             pmd_dtype = opmd.determine_datatype(data_formatted.dtype)
             component.reset_dataset(opmd.Dataset(pmd_dtype, comp_global_shape))
-            
+
             offset = [int(off) for off in local_offset]
             extent = [int(s) for s in data_formatted.shape]
             component.store_chunk(data_formatted, offset, extent)
@@ -288,23 +293,25 @@ class OpenPMD(IO):
         self.series.flush()
     
     def _format_array_shape(self, data):
-        """Pads 2D arrays [Nz, Nx] into 3D [Nz, 1, Nx]."""
-        return data.reshape(data.shape[0], 1, data.shape[1]) if data.ndim == 2 else data
+        """Returns a 2D [Nz, Nx] view from [Nx, Nz] without copying."""
+        return data.T if data.ndim == 2 else data
 
     
-    def prepare_data_dict(self,data,to_center=False):
+    def prepare_data_dict(self, data, to_center=False):
         if isinstance(data, dict):
             data_dict = data
         else:
-            data_dict = {opmd.Mesh.SCALAR: data}
+            data_dict = {opmd.Mesh_Record_Component.SCALAR: data}
         
         processed_dict = {}
-        for comp, data in data_dict.items():
-            arr = data.squeeze()
+        for comp, arr in data_dict.items():
+            # Map literal "scalar" string to the openPMD scalar sentinel
+            key = opmd.Mesh_Record_Component.SCALAR if comp == "scalar" else comp
+            arr = arr.squeeze()
             if to_center:
-                arr = to_cell_centered(arr,comp)
+                arr = to_cell_centered(arr, comp)
             arr = to_cpu(arr)
-            processed_dict[comp] = arr
+            processed_dict[key] = arr
         
         return processed_dict, arr.ndim
      
