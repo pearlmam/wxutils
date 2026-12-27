@@ -5,14 +5,13 @@
 import numpy as np
 from datetime import datetime
 from pywarpx import picmi
-import pywarpx
 import time
 
 from wxutils.features.secondaryEmission import SecondaryEmission
 from wxutils.ops.physics import energy_to_velocity
 from wxutils.ops.calc import flux_from_current
 from wxutils.diag.insitu import InSituMPL,InSituParticles
-from wxutils.diag import hist,io,field
+from wxutils.diag import hist,io
 # from wxutils.diag.field import Diagnostic2D
 from wxutils.utils import delete_diagnostics,save_pywarpx_inputs
 
@@ -61,7 +60,7 @@ nx = 64
 nz = nx/2
 
 lx = 1.0e-3
-lz = lx/2
+lz = lx*nz/nx
 
 # --- Number of time steps
 nDumps = 10
@@ -75,7 +74,7 @@ dz = lz/nz
 lower_bound  = [-lx/2, 0.0]
 upper_bound  = [lx/2, lz]
 
-dt_frac = 0.50
+dt_frac = 0.95
 dt = dt_frac*min(dx,dz)/energy_to_velocity(max(max_electron_energy,1.0))
 if "total_time" in globals():
     max_steps = int(globals()["total_time"]/dt)
@@ -178,6 +177,7 @@ layout_elec = picmi.PseudoRandomLayout(
 
 secEmit = SecondaryEmission(
     species0=electrons,
+    sey_method="vaughan",
     sey_yield_max=sigmaMax,
     sey_energy_max=Emax,
     # sey_energy_thresh=5.0,
@@ -283,13 +283,9 @@ sim.add_diagnostic(particle_count)
 ##########################
 # simulation run
 ##########################
-# gen_vtk(implicit_hop,grid,"hopElectrode_rot.vtk")
-# gen_vtk(implicit_sink,grid,"dielectricSink_rot.vtk")
 delete_diagnostics(ignore_list=['geo','*.pvsm'])
-# geo.gen_vtk(enhanceFactor=2.0)
+
 ##### pre initialization
-
-
 if real_time_plotting:
     plotter = InSituMPL(backend="qtagg")
     particleIS = InSituParticles(electrons,aspect_ratio='equal')

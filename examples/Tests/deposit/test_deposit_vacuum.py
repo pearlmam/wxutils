@@ -2,6 +2,7 @@
 #%matplotlib qt
 import numpy as np
 import copy
+import argparse
 
 from pywarpx import  picmi
 
@@ -12,8 +13,33 @@ from wxutils.diag import io,field
 from wxutils.diag.insitu import InSituMPL,InSituParticles
 constants = picmi.constants
 
+## parse inputs
+parser = argparse.ArgumentParser(
+        description="Run custom charge deposition parity test."
+    )
+parser.add_argument(
+        "--dep-method",
+        type=str,
+        default="warpx",
+        help="Deposit method for wxutils deposit",
+    )
+parser.add_argument(
+        "--use-filter",
+        type=int,
+        default=0,
+        choices=[0, 1],
+        help="Enable WarpX bilinear filter (0 or 1).",
+    )
 
-real_time_plotting = True
+args = parser.parse_args()
+
+dep_method = args.dep_method
+use_filter = args.use_filter
+
+# dep_method = "areaWeighting"
+# use_filter = 0
+
+real_time_plotting = False
 Navg = 100
 ##########################
 # plasma parameters
@@ -116,34 +142,25 @@ grid = picmi.Cartesian2DGrid(
     warpx_max_grid_size=32,
     lower_bound=[xmin, ymin],
     upper_bound=[xmax, ymax],
-    bc_xmin="dirichlet",
-    bc_xmax="dirichlet",
-    bc_ymin="periodic",
-    bc_ymax="periodic",
-    # lower_boundary_conditions=["periodic","periodic"],
-    # upper_boundary_conditions=["periodic","periodic"],
+    # bc_xmin="dirichlet",
+    # bc_xmax="dirichlet",
+    # bc_ymin="periodic",
+    # bc_ymax="periodic",
+    lower_boundary_conditions=["dirichlet","periodic"],
+    upper_boundary_conditions=["dirichlet","periodic"],
     lower_boundary_conditions_particles=["absorbing", "periodic"],
     upper_boundary_conditions_particles=["absorbing", "periodic"],
     # warpx_potential_lo_x=0.0,
     warpx_potential_hi_x=voltage
 )
 
-solverType = "ES"
-if solverType == "EM":
-    solver = picmi.ElectromagneticSolver(
-        grid=grid,
-        method="Yee",
-        cfl=dt_frac,
-    )
-    dt = None
-else:
-    solver = picmi.ElectrostaticSolver(
-        grid=grid,
-        method="Multigrid",                    
-        required_precision=1e-5, 
-        warpx_absolute_tolerance=1e2,
-        warpx_self_fields_verbosity = 0
-    )
+solver = picmi.ElectrostaticSolver(
+    grid=grid,
+    method="Multigrid",                    
+    required_precision=1e-5, 
+    warpx_absolute_tolerance=1e2,
+    warpx_self_fields_verbosity = 0
+)
     
     
 ##########################
@@ -152,12 +169,11 @@ else:
 
 # deposit_electrons = Deposit(rho="rho_electrons2",method="warpx",species=electrons)
 # deposit_ions = Deposit(rho="custom_rho_he_ions",method="areaWeighting",species=ions)
-deposit_ions = Deposit(rho="custom_rho_he_ions",method="warpx",species=ions)
+deposit_ions = Deposit(rho="custom_rho_he_ions",method=dep_method,species=ions,debug=False)
 
 ##########################
 # diagnostics
 ##########################
-particles = [electrons,ions]
 
 particle_diag = picmi.ParticleDiagnostic(
     name="diag1",
@@ -190,6 +206,7 @@ sim = picmi.Simulation(
     max_steps=max_steps,
     verbose=False,
     time_step_size=dt,
+    warpx_use_filter=use_filter, 
 )
 
 # sim.add_species(

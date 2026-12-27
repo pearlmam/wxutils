@@ -1,0 +1,27 @@
+[
+  {
+    "id": "warpx_no_filter",
+    "input": "test_deposit_vacuum.py",
+    "analysis": "analysis.py",
+    "args": ["--dep-method", "warpx", "--use-filter", "0"]
+  },
+  {
+    "id": "warpx_with_filter",
+    "input": "test_deposit_vacuum.py",
+    "analysis": "analysis.py",
+    "args": ["--dep-method", "warpx", "--use-filter", "1"]
+  },
+  {
+    "id": "areaWeighting_no_filter",
+    "input": "test_deposit_vacuum.py",
+    "analysis": "analysis.py",
+    "args": ["--dep-method", "areaWeighting", "--use-filter", "0"]
+  },
+  {
+    "id": "areaWeighting_with_filter",
+    "input": "test_deposit_vacuum.py",
+    "analysis": "analysis.py",
+    "args": ["--dep-method", "areaWeighting", "--use-filter", "1"]
+  }
+  
+]

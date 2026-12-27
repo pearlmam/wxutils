@@ -1,3 +1,4 @@
+import json
 import shutil
 import subprocess
 import sys
@@ -8,53 +9,76 @@ TESTS_DIR = Path(__file__).parent
 
 
 def discover_cases():
-    """Find subdirectories in examples/Tests/ containing a runnable input script."""
     cases = []
     for subdir in sorted(TESTS_DIR.iterdir()):
         if not subdir.is_dir() or subdir.name.startswith((".", "__")):
             continue
 
-        # Look for an analysis script (e.g. analysis.py, analysis_sey.py)
-        analysis_matches = sorted(subdir.glob("analysis*.py"))
-        analysis_script = analysis_matches[0].name if analysis_matches else None
+        cases_file = subdir / "cases.json"
+        if cases_file.exists():
+            entries = json.loads(cases_file.read_text())
+            for entry in entries:
+                case_id = f"{subdir.name}[{entry['id']}]"
 
-        # Look for a PICMI/WarpX input script (adjust patterns to match your naming)
-        input_matches = [
-            p for p in sorted(subdir.glob("*.py"))
-            if p.name != analysis_script
-            and (p.name.startswith("inputs") or p.name.startswith("test_"))
-        ]
-        if not input_matches:
-            continue
+                input_script = entry["input"]
+                if not (subdir / input_script).exists():
+                    raise FileNotFoundError(
+                        f"Missing input script for {case_id}: {subdir / input_script}"
+                    )
 
-        cases.append((subdir.name, input_matches[0].name, analysis_script))
+                analysis_script = entry.get("analysis")
+                if analysis_script is not None and not (subdir / analysis_script).exists():
+                    raise FileNotFoundError(
+                        f"Missing analysis script for {case_id}: {subdir / analysis_script}"
+                    )
+
+                args = entry.get("args", [])
+                cases.append(
+                    pytest.param(
+                        subdir.name, input_script, analysis_script, args, id=case_id
+                    )
+                )
+        else:
+            input_matches = [
+                p for p in sorted(subdir.glob("*.py"))
+                if "test" in p.stem.lower() and p.name != "analysis.py"
+            ]
+            if not input_matches:
+                continue
+
+            analysis_script = "analysis.py" if (subdir / "analysis.py").exists() else None
+
+            for inp in input_matches:
+                case_id = f"{subdir.name}-{inp.stem}"
+                cases.append(
+                    pytest.param(
+                        subdir.name, inp.name, analysis_script, [], id=case_id
+                    )
+                )
     return cases
-
 
 @pytest.mark.warpx
 @pytest.mark.parametrize(
-    "case_name, input_script, analysis_script",
+    "case_name, input_script, analysis_script, cli_args",
     discover_cases(),
-    ids=lambda val: val if isinstance(val, str) else "",
 )
-def test_warpx_example(tmp_path, case_name, input_script, analysis_script):
+def test_warpx_example(tmp_path, case_name, input_script, analysis_script, cli_args, request):
     case_dir = TESTS_DIR / case_name
-    run_dir = tmp_path / case_name
+    safe_id = request.node.callspec.id.replace("[", "_").replace("]", "")
+    run_dir = tmp_path / safe_id
     shutil.copytree(case_dir, run_dir)
 
-    # 1. Run the PICMI simulation script in its own clean subprocess
     sim_result = subprocess.run(
-        [sys.executable, input_script],
+        [sys.executable, input_script, *cli_args],
         cwd=run_dir,
         capture_output=True,
         text=True,
     )
     assert sim_result.returncode == 0, (
-        f"Simulation failed for {case_name}/{input_script}:\n"
+        f"Simulation failed for {request.node.callspec.id}:\n"
         f"STDOUT:\n{sim_result.stdout}\nSTDERR:\n{sim_result.stderr}"
     )
 
-    # 2. Run the analysis script if one exists in the folder
     if analysis_script:
         analysis_result = subprocess.run(
             [sys.executable, analysis_script],
@@ -63,6 +87,6 @@ def test_warpx_example(tmp_path, case_name, input_script, analysis_script):
             text=True,
         )
         assert analysis_result.returncode == 0, (
-            f"Analysis failed for {case_name}/{analysis_script}:\n"
+            f"Analysis failed for {request.node.callspec.id}:\n"
             f"STDOUT:\n{analysis_result.stdout}\nSTDERR:\n{analysis_result.stderr}"
         )
