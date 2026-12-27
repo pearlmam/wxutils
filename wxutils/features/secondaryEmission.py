@@ -21,12 +21,26 @@ constants = picmi.constants
 
 saveloc = Path('./diags/hist')
 class SecondaryEmission(CallbackBase):
-    def __init__(self,species0,sey_yield_max,sey_energy_max,boundary="eb",**kw):
+    def __init__(self,species0,sey_method="constant",boundary="eb",**kw):
         self.boundary = boundary
         self.species0 = set_species_params(species0,boundary)
         self.species1 = kw.pop("species1", None)
-        self.sey_yield_max = sey_yield_max
-        self.sey_energy_max = sey_energy_max
+        self.sey_method = sey_method.lower()
+        if self.sey_method == "vaughan":
+            self.sey_yield_max = kw.pop("sey_yield_max",None)
+            self.sey_energy_max = kw.pop("sey_energy_max",None)
+            if self.sey_yield_max is None or self.sey_energy_max is None:
+                raise ValueError(
+                    "Both 'sey_yield_max' and 'sey_energy_max' must be defined "
+                    "when sey_method='vaughan'."
+                )
+        elif self.sey_method == "constant":
+            self.sey_constant = kw.pop("sey_constant",None)
+            if self.sey_constant is None:
+                raise ValueError(
+                    "Parameter 'sey_constant' must be defined "
+                    "when sey_method='constant'."
+                )
         self.sey_energy_thresh = kw.pop("sey_energy_thresh", 5.0)
         self.sec_emit_energy = kw.pop("sec_emit_energy", 5.0)
         self.sigma_energy = kw.pop("sigma_energy", self.sec_emit_energy*.1)
@@ -98,8 +112,10 @@ class SecondaryEmission(CallbackBase):
     def post_initialize(self):
         self.xp, _ = load_cupy()
         self.rng = self.xp.random.default_rng()
-        self.sey = NumericalSEY(self.sey_yield_max,self.sey_energy_max,self.sey_energy_thresh,backend=self.backend)
-        # self.sey = lambda x: np.full_like(x, 0.1)
+        if self.sey_method == "vaughan":
+            self.sey = NumericalSEY(self.sey_yield_max,self.sey_energy_max,self.sey_energy_thresh,backend=self.backend)
+        elif self.sey_method == "constant": 
+            self.sey = lambda x: np.full_like(x, self.sey_constant)
         self.get_impact_energy = ImpactEnergyCalculator(self.species0.mass,backend=self.backend)
         self.species1_pc = self.sim.particles.get(self.species1.name)
         self.buffer = particle_containers.ParticleBoundaryBufferWrapper()
