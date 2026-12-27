@@ -4,7 +4,7 @@ from pywarpx import picmi,callbacks
 from pywarpx.LoadThirdParty import load_cupy
 from wxutils.core import CallbackBase
 import wxutils.mpitools as mpit
-from wxutils.features.helpers import get_valid_region
+from wxutils.features.helpers import get_valid_region,set_species_params
 
 class Deposit(CallbackBase):
     """
@@ -26,6 +26,9 @@ class Deposit(CallbackBase):
             raise TypeError("species must be a picmi.Species or list-like of picmi.Species")
         elif isinstance(self.speciesList,(picmi.Species)):
             self.speciesList = [self.speciesList]
+        
+        for species in self.speciesList:
+            species = set_species_params(species)
         
         if  "surfaceWeighting" in self.method:
             self.sinkList = kw.pop("sink",None)
@@ -72,7 +75,9 @@ class Deposit(CallbackBase):
         if not self.manual_deposit:
             callbacks.installcallback("afterdeposition", self.deposit_charge)
         
-    
+        if self.debug:
+            callbacks.installcallback("afterstep", self._compare_rho_after_step)
+            
     def _initialize_rho_temp(self):
         '''
         Temp rho field might be needed to sum and fill boundaries.
@@ -142,45 +147,130 @@ class Deposit(CallbackBase):
         else:
             raise Exception(f"Method '{self.method}' must be one of {valid_methods}")
     
-    def deposit_charge(self,):
+    def deposit_charge(self):
         self._rho.set_val(0.0)
         self._deposit_charge()
-        self._rho.sum_boundary(self.geom.periodicity())
-        self._rho.fill_boundary(self.geom.periodicity()) # not needed?
-        
-        if self.debug:
-            # -------------------------------------------------------------
-            warpx_rho_mf = self.sim.fields.get("rho_fp", level=self.lev)
-            ng_m = self._rho.n_grow_vect
-            ng_t = warpx_rho_mf.n_grow_vect
-            print(
-                f"self._rho: ng={ng_m}, ix={self._rho.box_array().ix_type()} | "
-                f"rho_fp: ng={ng_t}, ix={warpx_rho_mf.box_array().ix_type()}",
-                flush=True,
-            )
-            for mfi in self._rho:
-                mine = self._rho.array(mfi).to_xp()
-                theirs = warpx_rho_mf.array(mfi).to_xp()
-                sm_x = slice(ng_m[0], -ng_m[0]) if ng_m[0] > 0 else slice(None)
-                sm_z = slice(ng_m[1], -ng_m[1]) if ng_m[1] > 0 else slice(None)
-                st_x = slice(ng_t[0], -ng_t[0]) if ng_t[0] > 0 else slice(None)
-                st_z = slice(ng_t[1], -ng_t[1]) if ng_t[1] > 0 else slice(None)
-                m_v = mine[sm_x, sm_z, 0, 0]
-                t_v = theirs[st_x, st_z, 0, 0]
-                diff = m_v - t_v
-                print(
-                    f"  tile {mfi.index}: max|mine|={float(self.xp.max(self.xp.abs(m_v))):.6e}, "
-                    f"max|theirs|={float(self.xp.max(self.xp.abs(t_v))):.6e}, "
-                    f"max|diff|={float(self.xp.max(self.xp.abs(diff))):.6e}, "
-                    f"sum_mine={float(self.xp.sum(m_v)):.6e}, "
-                    f"sum_theirs={float(self.xp.sum(t_v)):.6e}",
-                    flush=True,
-                )
-            # -------------------------------------------------------------
-        
+
+        periodicity = self.geom.periodicity()
+        self._rho.sum_boundary(periodicity)
+
+        # Zero Dirichlet wall nodes BEFORE filtering so x=1 doesn't pull in wall charge
+        self.apply_boundary_conditions(self._rho)
+
+        if self.sim.use_filter:
+            self.apply_bilinear_filter(self._rho, npass_each_dir=[1, 1])
+            # Re-zero Dirichlet wall nodes AFTER filtering (filter smears 0.25*phi[1] onto x=0)
+            self.apply_boundary_conditions(self._rho)
+
         if self.persistent_charge:
             self.rho.saxpy(1.0, self._rho, 0, 0, 1, 0)
-        
+
+    def _apply_3pt_filter_pass(self, mf, axis, alpha, stride=1):
+        """Apply WarpX 3-point filter:
+        phi_f[j] = alpha * phi[j] + 0.5 * (1 - alpha) * (phi[j - s] + phi[j + s])
+        """
+        periodicity = self.geom.periodicity()
+        ng = mf.n_grow_vect
+        ndim = len(self.geom.domain.small_end)
+
+        assert ng[axis] >= stride, (
+            f"Need at least {stride} guard cell(s) along axis {axis}, got {ng[axis]}"
+        )
+
+        # Snapshot all tiles before writing (avoids read-after-write mixing)
+        snapshots = [mf.array(mfi).to_xp().copy() for mfi in mf]
+        w_side = 0.5 * (1.0 - alpha)
+
+        for mfi, src in zip(mf, snapshots):
+            dst = mf.array(mfi).to_xp()
+            s_dst = [slice(ng[k], -ng[k] if ng[k] > 0 else None) for k in range(ndim)]
+            s_c = list(s_dst)
+            s_m = list(s_dst)
+            s_p = list(s_dst)
+
+            s_m[axis] = slice(
+                ng[axis] - stride,
+                (-ng[axis] - stride) if ng[axis] > 0 else -stride,
+            )
+            s_p[axis] = slice(
+                ng[axis] + stride,
+                (-ng[axis] + stride) if ng[axis] > stride else None,
+            )
+
+            dst[tuple(s_dst)] = (
+                alpha * src[tuple(s_c)]
+                + w_side * (src[tuple(s_m)] + src[tuple(s_p)])
+            )
+
+        mf.fill_boundary(periodicity)
+
+    def apply_bilinear_filter(self, mf=None, npass_each_dir=None, compensation=False, strides=(1,)):
+        """Apply WarpX's separable bilinear filter with optional stride & compensation."""
+        if mf is None:
+            mf = self._rho
+
+        periodicity = self.geom.periodicity()
+        ndim = len(self.geom.domain.small_end)
+        if npass_each_dir is None:
+            npass_each_dir = [1] * ndim
+
+        mf.fill_boundary(periodicity)
+
+        for stride in strides:
+            for d in range(ndim):
+                n = npass_each_dir[d]
+                if n <= 0:
+                    continue
+
+                # n bilinear passes (alpha = 0.5)
+                for _ in range(n):
+                    self._apply_3pt_filter_pass(mf, axis=d, alpha=0.5, stride=stride)
+
+                # Optional compensation pass: alpha_c = n / 2 + 1
+                if compensation:
+                    alpha_c = 0.5 * n + 1.0
+                    self._apply_3pt_filter_pass(mf, axis=d, alpha=alpha_c, stride=stride)
+
+    def apply_boundary_conditions(self, mf=None):
+        """Zero physical non-periodic boundary nodes and fill guard cells."""
+        if mf is None:
+            mf = self._rho
+
+        periodicity = self.geom.periodicity()
+        domain = self.geom.domain
+        ng = mf.n_grow_vect
+        ndim = len(domain.small_end)
+
+        is_periodic = [
+            periodicity.is_periodic(d)
+            if hasattr(periodicity, "is_periodic")
+            else periodicity.period[d] > 0
+            for d in range(ndim)
+        ]
+
+        if not all(is_periodic):
+            for mfi in mf:
+                bx = mfi.validbox()
+                arr = mf.array(mfi).to_xp()
+                for d in range(ndim):
+                    if is_periodic[d]:
+                        continue
+
+                    lo_d = domain.small_end[d]
+                    hi_d = domain.big_end[d] + 1  # nodal upper bound
+
+                    idx_lo = [slice(None)] * arr.ndim
+                    idx_hi = [slice(None)] * arr.ndim
+                    idx_lo[d] = ng[d]
+                    idx_hi[d] = -ng[d] - 1 if ng[d] > 0 else -1
+
+                    if bx.small_end[d] == lo_d:
+                        arr[tuple(idx_lo)] = 0.0
+                    if bx.big_end[d] == hi_d:
+                        arr[tuple(idx_hi)] = 0.0
+
+        mf.fill_boundary(periodicity)
+
     def warpx_deposit_charge(self,):
         #mpit.mpi_print(f"shape: {self.rho.shape}",ranks="all")
         for species_pc in self.species_pc:
@@ -252,7 +342,6 @@ class Deposit(CallbackBase):
 
         i = self.xp.floor(x_cell).astype(int)
         j = self.xp.floor(z_cell).astype(int)
-
         fx, fz = x_cell - i, z_cell - j
         cell_area = dx * dz
         q_eff = (q * w) / cell_area
@@ -613,6 +702,62 @@ class Deposit(CallbackBase):
                             redistribute=True,
                             redistribute_on_remake=True,
                             checkpoint_restart=False)
+    
+    
+    ####################################################
+    #         Debug helpers
+    ####################################################
+    def _report_diff(self, tag, mine_v, theirs_v):
+         diff = self.xp.abs(mine_v - theirs_v)
+         diff_int = diff[2:-2, 2:-2]
+         max_idx = self.xp.unravel_index(self.xp.argmax(diff), diff.shape)
+         print(
+             f"  [{tag}] shape={tuple(mine_v.shape)} "
+             f"max|diff|={float(self.xp.max(diff)):.6e} @ {tuple(int(i) for i in max_idx)} | "
+             f"int_max|diff|={float(self.xp.max(diff_int)):.6e} | "
+             f"max|m|={float(self.xp.max(self.xp.abs(mine_v))):.6e}, "
+             f"max|t|={float(self.xp.max(self.xp.abs(theirs_v))):.6e} | "
+             f"sum_m={float(self.xp.sum(mine_v)):.6e}, "
+             f"sum_t={float(self.xp.sum(theirs_v)):.6e}",
+             flush=True,
+             )
+ 
+    def _compare_rho(self, tag):
+        warpx_rho_mf = self.sim.fields.get("rho_fp", level=self.lev)
+        ng_m = self._rho.n_grow_vect
+        ng_t = warpx_rho_mf.n_grow_vect
+        sm_x = slice(ng_m[0], -ng_m[0]) if ng_m[0] > 0 else slice(None)
+        sm_z = slice(ng_m[1], -ng_m[1]) if ng_m[1] > 0 else slice(None)
+        st_x = slice(ng_t[0], -ng_t[0]) if ng_t[0] > 0 else slice(None)
+        st_z = slice(ng_t[1], -ng_t[1]) if ng_t[1] > 0 else slice(None)
+
+        for mfi in self._rho:
+            m_v = self._rho.array(mfi).to_xp()[sm_x, sm_z, 0, 0]
+            t_v = warpx_rho_mf.array(mfi).to_xp()[st_x, st_z, 0, 0]
+            self._report_diff(f"{tag} t{mfi.index}", m_v, t_v)
+            diff = self.xp.abs(m_v - t_v)
+            print(
+                f"  [edges t{mfi.index}] "
+                f"left(i=0)={float(self.xp.max(diff[0, :])):.3e}, "
+                f"right(i=-1)={float(self.xp.max(diff[-1, :])):.3e}, "
+                f"bot(j=0)={float(self.xp.max(diff[:, 0])):.3e}, "
+                f"top(j=-1)={float(self.xp.max(diff[:, -1])):.3e}, "
+                f"int={float(self.xp.max(diff[1:-1, 1:-1])):.3e}",
+                flush=True,
+            )
+            
+            # Inside _compare_rho_after_step (nodal arrays, before any diagnostic averaging)
+            if mfi.index == 0:
+                print("nodal x=0 mine:  ", m_v[0, :5])
+                print("nodal x=0 theirs:", t_v[0, :5])
+                print("nodal x=0 ratio: ", t_v[0, :5] / m_v[0, :5])
+            elif mfi.index == 1:
+                print("nodal x=-1 mine:  ", m_v[-1, :5])
+                print("nodal x=-1 theirs:", t_v[-1, :5])
+                print("nodal x=-1 ratio: ", t_v[-1, :5] / m_v[-1, :5])
+ 
+    def _compare_rho_after_step(self):
+        self._compare_rho("afterstep")
         
     
         
