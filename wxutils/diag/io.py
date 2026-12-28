@@ -42,7 +42,7 @@ class IO():
 class VizSchema1D(IO):
     def __init__(self, **kw):
         super().__init__(**kw)
-        self.path = self.path / "history.h5"
+        self.path = self.path / "history.vsh5"
         self.xmf_path = self.path.with_suffix(".xmf")
         self.datasets = []
         self._dataset_meta = {}  # tracks {"dtype": ..., "size": ...} for XDMF
