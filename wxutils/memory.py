@@ -48,7 +48,8 @@ def setup_buffer_manager(sim, clear_period=1):
             state["buffer"].clear_buffer()
 
     callbacks.installcallback("beforeInitEsolve", post_initialize)
-    callbacks.installafterstep(clear)
     
+    # callbacks.installafterstep(clear) deletes from diagnostics...? 
+    callbacks.installcallback("afterdiagnostics",clear)
     
     
