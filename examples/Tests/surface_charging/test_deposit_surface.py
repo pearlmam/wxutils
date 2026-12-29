@@ -44,7 +44,7 @@ dep_method = "surfaceWeighting" # "areaWeighting"
 use_filter = 0
 
 
-real_time_plotting = True
+real_time_plotting = False
 
 ##########################
 # Funnel Inputs
