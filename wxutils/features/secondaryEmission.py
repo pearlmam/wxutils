@@ -176,8 +176,8 @@ class SecondaryEmission(CallbackBase):
             self.surface_species0_pc.clear_particles()
             self.surface_species1_pc.clear_particles()
             # Determine charge
-            self.surface_species0_pc.add_particles(x=to_cpu(x),z=to_cpu(z),w=to_cpu(w),nx=to_cpu(nx),nz=to_cpu(nz) )  
-            self.surface_species1_pc.add_particles(x=to_cpu(x[I]),z=to_cpu(z[I]),w=wSec,nx=to_cpu(nx[I]),nz=to_cpu(nz[I]))
+            self.surface_species0_pc.add_particles(x=to_cpu(x),z=to_cpu(z),w=to_cpu(w),nx=to_cpu(nx),nz=to_cpu(nz),unique_particles=True )  
+            self.surface_species1_pc.add_particles(x=to_cpu(x[I]),z=to_cpu(z[I]),w=wSec,nx=to_cpu(nx[I]),nz=to_cpu(nz[I]),unique_particles=True)
             self.deposit.deposit_charge()
         
         if self.debug:
@@ -190,15 +190,25 @@ class SecondaryEmission(CallbackBase):
             eng_mean = eng_emit.mean()
             eng_std = eng_emit.std()
             # self.avg_sey.log(nSec.sum(),self.sim.extension.warpx.gett_new(self.lev),count=nSec.size)
-            mpit.mpi_print("##########  Secondary Emission Debug: Step %i  #######\n"%step)
+            mpit.mpi_print("\n##########  Secondary Emission Debug: Step %i  #######\n"%step)
+            if len(x) < 1:
+                mpit.mpi_print("No primary particles scraped this step.")
+                return
+            mpit.mpi_print(f"N Macro Primaries: {len(w)}",ranks=ranks)
+            mpit.mpi_print(f"N Macro Secondaries: {len(wSec)}",ranks=ranks)
+            mpit.mpi_print(f" N Particles below weight: {len(w)-len(wSec)}")
+            mpit.mpi_print(f"Number of Macro Surface Primaries: {self.surface_species0_pc.number_of_particles()}")
+            mpit.mpi_print(f"Number of Macro Surface Secondaries: {self.surface_species1_pc.number_of_particles()}")
+            mpit.mpi_print(f"x: [{x.min()}, {x.max()}], z: [{z.min()}, {z.max()}]")
             mpit.mpi_print(f"N Secondaries Avg: {nSec.mean()}",ranks=ranks)
             mpit.mpi_print(f"Total weight ratio: {wSec.sum()/w.sum()}")
             # mpit.mpi_print(f"Total Charge Deposited: {charge_dep}",ranks=ranks)
             mpit.mpi_print(f"primary energies: {eng.mean()} +- {eng.std()}",ranks=ranks)
             mpit.mpi_print(f"emission energies: {eng_mean} +- {eng_std}",ranks=ranks)
             mpit.mpi_print(f"emission angles: {ang_mean} +- {ang_std}",ranks=ranks)
-            mpit.mpi_print(f"Particles below weight: {len(w)-len(wSec)}")
+            
             mpit.mpi_print(f"Number of Particles: {self.species1_pc.number_of_particles()}")
+
             # mpit.mpi_print(f"z-position: {z}")
             
             

@@ -23,7 +23,10 @@ class Deposit(CallbackBase):
         self.manual_deposit = kw.pop("manual_deposit", False)  # must set up deposit callback manually
     
         # Validate method
-        valid_methods = ("areaWeighting", "surfaceWeighting")
+        valid_methods = ("warpx","areaWeighting", "surfaceWeighting",
+                         "areaWeighting_quad","surface_weighting_quad",
+                         "surface_weighting_split"
+                         )
         if not isinstance(self.method, str) or self.method not in valid_methods:
             raise ValueError(
                 f"Invalid method '{self.method}'. Expected one of: {valid_methods}"

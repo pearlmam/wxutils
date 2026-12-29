@@ -40,10 +40,11 @@ args = parser.parse_args()
 # dep_method = args.dep_method
 # use_filter = args.use_filter
 
-dep_method = "areaWeighting"
+dep_method = "surfaceWeighting" # "areaWeighting"
 use_filter = 0
 
-real_time_plotting = False
+
+real_time_plotting = True
 
 ##########################
 # Funnel Inputs
@@ -58,6 +59,7 @@ Iemit = 1e-3
 n_macroparticles_per_step = 100
 elec_temp = 1000.0  # K
 emit_energy = 500.0  # [eV]
+
 
 sigmaMax = 2.0
 Emax = 300.0
@@ -82,7 +84,8 @@ lz = lx*nz/nx
 
 # --- Number of time steps
 nDumps = 10
-max_steps = 500
+max_steps = 200
+
 
 ##########################
 # Dependent Variable calculation
@@ -102,7 +105,11 @@ else:
 diagnostic_intervals = int(np.ceil((max_steps/nDumps)))
 hist_intervals = min(100,diagnostic_intervals)
 max_steps = diagnostic_intervals * nDumps  # recalculate so last dump is on last step
-
+timeEmit = total_time/2
+zDielectric = lz-3*dz
+##########################
+# Boundary Conditions
+##########################
 
 lower_bc = ["neumann", "dirichlet"]
 upper_bc = ["neumann", "dirichlet"]
@@ -110,10 +117,7 @@ potential_lo_z=cathodeVoltage
 potential_hi_z=anodeVoltage
 lower_bc_parts = ["Absorbing", "Absorbing"]
 upper_bc_parts = ["Absorbing", "Absorbing"]
-
-
-dielectric_expr = f"x-{lx}*0.75"
-    
+ 
 ##########################
 # particle definitions
 ##########################
@@ -126,7 +130,7 @@ ncells_emission = areaEmission/dx
 n_macroparticles_per_cell = max(int(round(n_macroparticles_per_step/ncells_emission)),1)  # fudge factor
 plasma_flux = flux_from_current(Iemit,areaEmission,maskFactor,fudgeFactor=1.0)
 plasma_flux = f"{plasma_flux}*heaviside({xEmission}-abs(x),1.0)"
-plasma_flux = plasma_flux + f"*heaviside({total_time/4}-t,1.0)"
+plasma_flux = plasma_flux + f"*heaviside({timeEmit}-t,1.0)"
 directed_velocity = [0.0, 0.0, v_beam]
 # directed_velocity = list(directed_velocity) + [0.0]
 
@@ -177,11 +181,17 @@ solver = picmi.ElectrostaticSolver(
 ##########################
 # add geometry
 ##########################   
-eb = picmi.EmbeddedBoundary(
-    implicit_function=f"z-{lz-dz}",
-    potential=anodeVoltage,
-    cover_multiple_cuts=1,
-    # particle_boundary_condition = "Absorbing"
+# eb = picmi.EmbeddedBoundary(
+#     implicit_function=f"z-{lz-dz}",
+#     potential=anodeVoltage,
+#     cover_multiple_cuts=1,
+#     # particle_boundary_condition = "Absorbing"
+#     )
+
+dielectric_sink = picmi.ParticleSink(
+    name='dielectric_sink',
+    implicit_function=f"z-{zDielectric}" ,
+    type="Absorbing"
     )
 
 ##########################
@@ -196,7 +206,7 @@ layout_elec = picmi.PseudoRandomLayout(
 secEmit = SecondaryEmission(
     species0=electrons,
     sey_method="constant",
-    sey_constant=0,
+    sey_constant=0.0,
     sey_yield_max=sigmaMax,
     sey_energy_max=Emax,
     # sey_energy_thresh=5.0,
@@ -207,17 +217,18 @@ secEmit = SecondaryEmission(
     boundary="eb",
     dumprate=diagnostic_intervals,
     rhoSurf="rhoSurf",  # field name for surface charge, default "rhoSurf"
-    # dep_method = None,
-    dep_method = "warpx",
+    dep_method = dep_method,
+    # dep_method = "warpx",
     # dep_method = "areaWeighting",
     # dep_method = "areaWeightingQuad",
     # dep_method = "surfaceWeighting",
     # dep_method = "surfaceWeightingQuad",
+    dep_sink = dielectric_sink,
     dep_nudge_n = dep_nudge_n,
     dep_split_spread = dep_split_spread,
     dep_split_weights = dep_split_weights,
     dep_debug = False,
-    debug=False
+    debug=True
     )
 
 
@@ -252,14 +263,7 @@ particle_count = picmi.ReducedDiagnostic(
     period = hist_intervals
     )
 
-anodeCurrent = hist.CurrentAbs(
-    name='anodeCurrent',
-    species=electrons, 
-    boundary=["z_hi"],
-    save_period=diagnostic_intervals,
-    io=hist_io,
-    mask = None
-    )
+
 ebCurrent = hist.CurrentAbs(
     name='ebCurrent',
     species=electrons, 
@@ -269,15 +273,15 @@ ebCurrent = hist.CurrentAbs(
     mask = None
     )
 
+boundary_diag = picmi.ParticleBoundaryScrapingDiagnostic(
+    name="boundary_diag",
+    period=max_steps,
+    species=[electrons],
+    warpx_format="openpmd",
+    warpx_openpmd_backend="h5",
+)
 
-cathodeCurrent = hist.CurrentAbs(
-    name='cathodeCurrent',
-    species=electrons, 
-    boundary=["z_lo"],
-    save_period=diagnostic_intervals,
-    io=hist_io,
-    mask = None
-    )
+
 ##########################
 # simulation setup
 ##########################
@@ -287,7 +291,7 @@ sim = picmi.Simulation(
     max_steps=max_steps,
     verbose=False,
     time_step_size=dt,
-    warpx_embedded_boundary=eb,
+    # warpx_embedded_boundary=eb,
     #warpx_amrex_the_arena_is_managed=1,
     # warpx_load_balance_intervals = "200:200, 500:500, 10000:10000, 50000::50000"
     #warpx_load_balance_intervals = "300::300"
@@ -299,6 +303,7 @@ sim.add_species(electrons,layout=layout_elec)
 sim.add_diagnostic(particle_diag)
 sim.add_diagnostic(field_diag)
 sim.add_diagnostic(particle_count)
+sim.add_particle_sink(dielectric_sink)
 field_io = io.OpenPMD(parallel_write=False)
 rhoSurfaceDiag = field.Field(name="rhoSurf",
                       io=field_io,
@@ -318,9 +323,8 @@ if real_time_plotting:
     plotter.pre_initialize(sim)
 
 secEmit.pre_initialize(sim)
-anodeCurrent.pre_initialize(sim)
 ebCurrent.pre_initialize(sim)
-cathodeCurrent.pre_initialize(sim)
+
 rhoSurfaceDiag.pre_initialize(sim)
 memory.setup_buffer_manager(sim,clear_period=1)
 save_pywarpx_inputs()

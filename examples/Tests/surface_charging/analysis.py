@@ -1,82 +1,66 @@
 # -*- coding: utf-8 -*-
 import numpy as np
 import openpmd_api as io
+import json
+
+with open('pywarpx_used_inputs.json', 'r', encoding='utf-8') as f:
+    data = json.load(f)
+    timeEmit = data["timeEmit"]
+    Iemit = data["Iemit"]
+    total_time = data["total_time"]
+    zDielectric = data["zDielectric"]
+
+diag_path="diags/diag2/openpmd_%T.bp5"
+key="rhoSurf"
+rtol=1e-12
+atol=0
+series = io.Series(diag_path, io.Access.read_only)
 
 
-def test_custom_rho_deposit(
-    diag1_path="diags/diag1/openpmd_%T.bp5",
-    diag2_path="diags/diag2/openpmd_%T.bp5",
-    key="rho",
-    key2="rhoSurf",
-    rtol=1e-12,
-    atol=1e-12,
-):
-    series = io.Series(diag1_path, io.Access.read_only)
-    series2 = io.Series(diag2_path, io.Access.read_only)
 
-    try:
-        iters1 = sorted(series.iterations)
-        iters2 = sorted(series2.iterations)
-        print("Available iterations (diag1):", iters1)
-        print("Available iterations (diag2):", iters2)
+try:
+    iters = sorted(series.iterations)
+    print("Available iterations (diag2):", iters)
 
-        assert len(iters1) > 0, "diag1 has no iterations"
-        assert iters1 == iters2, f"Iteration mismatch: diag1={iters1}, diag2={iters2}"
+    # Grab the final iteration
+    it = series.iterations[iters[-1]]
+    mesh = it.meshes[key]
 
+    # For scalar fields like rhoSurf, the component is usually None (or key itself)
+    comp = mesh[io.Mesh_Record_Component.SCALAR] if io.Mesh_Record_Component.SCALAR in mesh else mesh[list(mesh.keys())[0]]
 
-        step = iters1[-1]
-        it = series.iterations[step]
-        it2 = series2.iterations[step]
+    rho_data = comp.load_chunk()
+    series.flush()
 
-        meshes1 = list(it.meshes)
-        meshes2 = list(it2.meshes)
-        assert key in meshes1, f"Missing '{key}' in diag1 meshes: {meshes1}"
-        assert key2 in meshes2, f"Missing '{key2}' in diag2 meshes: {meshes2}"
+    # Cell volume dV from openPMD grid_spacing (and unit_SI if needed)
+    grid_spacing = np.array(mesh.grid_spacing) * mesh.grid_unit_SI
+    dV = np.prod(grid_spacing)
 
-        m1 = it.meshes[key]
-        m2 = it2.meshes[key2]
+    # Convert to SI (C/m^3) if unit_SI != 1
+    rho_si = rho_data * comp.unit_SI
 
-        # Metadata checks
-        axis_labels1 = list(m1.axis_labels)
-        axis_labels2 = list(m2.axis_labels)
-        assert axis_labels1 == axis_labels2, (
-            f"Axis label mismatch: {axis_labels1} != {axis_labels2}"
-        )
-        assert np.allclose(m1.grid_spacing, m2.grid_spacing, rtol=1e-12, atol=0.0), (
-            f"Grid spacing mismatch: {m1.grid_spacing} vs {m2.grid_spacing}"
-        )
-        assert np.allclose(
-            m1.grid_global_offset, m2.grid_global_offset, rtol=1e-12, atol=1e-15
-        ), f"Grid offset mismatch: {m1.grid_global_offset} vs {m2.grid_global_offset}"
-
-        rho_rc = m1[io.Mesh_Record_Component.SCALAR]
-        rho2_rc = m2[io.Mesh_Record_Component.SCALAR]
-
-        u1 = rho_rc.unit_SI
-        u2 = rho2_rc.unit_SI
-        assert np.isclose(u1, u2, rtol=1e-12, atol=0.0), (
-            f"unit_SI mismatch: {u1} vs {u2}"
-        )
-
-        rho = rho_rc.load_chunk()
-        rho2 = rho2_rc.load_chunk()
+    Q_sim = np.sum(rho_si) * dV
+    Q_expected = Iemit * timeEmit
+    
+    for it_num in iters:
+        it = series.iterations[it_num]
+        t = it.time * it.time_unit_SI
+        m = it.meshes[key]
+        c = m[io.Mesh_Record_Component.SCALAR] if io.Mesh_Record_Component.SCALAR in m else m[list(m.keys())[0]]
+        data = c.load_chunk()
         series.flush()
-        series2.flush()
+        gs = np.array(m.grid_spacing) * m.grid_unit_SI
+        q = np.sum(data * c.unit_SI) * np.prod(gs)
+        print(f"iter {it_num:3d} | t = {t:.3e} s | Q = {q:.4e} C | ratio = {abs(q)/abs(Q_expected):.4f}")
+    print(f"Q_sim      = {Q_sim:.6e} C")
+    print(f"Q_expected = {Q_expected:.6e} C")
 
-        # Convert to SI units
-        rho = rho * u1
-        rho2 = rho2 * u2
+    assert np.isclose(abs(Q_sim), abs(Q_expected), rtol=rtol, atol=atol), (
+        f"Charge mismatch: Q_sim={Q_sim:.3e} C, Q_expected={Q_expected:.3e} C"
+    )
+    print("PASS: Accumulated charge matches expected value.")
+    
+    
 
-        # Shape & finiteness checks
-        assert rho.shape == rho2.shape, f"Shape mismatch: {rho.shape} vs {rho2.shape}"
-        assert np.all(np.isfinite(rho)), f"{key} contains NaN/Inf at step {step}"
-        assert np.all(np.isfinite(rho2)), f"{key2} contains NaN/Inf at step {step}"
-
-            
-    finally:
-        series.close()
-        series2.close()
-
-
-if __name__ == "__main__":
-    test_custom_rho_deposit()
+finally:
+    series.close()
