@@ -11,36 +11,65 @@ class Deposit(CallbackBase):
     deposit = Deposit(rho="rho_electrons",method="warpx",species=electrons)
     """
     
-    def __init__(self,**kw):
-        
-        self.rhoName = kw.pop("rho","rho_fp")
-        self.method = kw.pop("method","areaWeighting")
-        self.speciesList = kw.pop("species",None)
-        self.persistent_charge = kw.pop("persistent_charge",None)
-        self.nudge_n = kw.pop("nudge_n",None)
-        self.split_spread = kw.pop("split_spread",None)
-        self.split_weights = kw.pop("split_weights",[0.25,0.5,0.25])
-        self.debug = kw.pop("debug",None)
-        self.manual_deposit = kw.pop("manual_deposit",False)  # must set up deposit callback manually
-        if not isinstance(self.speciesList,(list,tuple,picmi.Species)):
-            raise TypeError("species must be a picmi.Species or list-like of picmi.Species")
-        elif isinstance(self.speciesList,(picmi.Species)):
+    def __init__(self, **kw):
+        self.rhoName = kw.pop("rho", "rho_fp")
+        self.method = kw.pop("method", "areaWeighting")
+        self.speciesList = kw.pop("species", None)
+        self.persistent_charge = kw.pop("persistent_charge", None)
+        self.nudge_n = kw.pop("nudge_n", None)
+        self.split_spread = kw.pop("split_spread", None)
+        self.split_weights = kw.pop("split_weights", [0.25, 0.5, 0.25])
+        self.debug = kw.pop("debug", None)
+        self.manual_deposit = kw.pop("manual_deposit", False)  # must set up deposit callback manually
+    
+        # Validate method
+        valid_methods = ("areaWeighting", "surfaceWeighting")
+        if not isinstance(self.method, str) or self.method not in valid_methods:
+            raise ValueError(
+                f"Invalid method '{self.method}'. Expected one of: {valid_methods}"
+            )
+    
+        # Validate species
+        if self.speciesList is None:
+            raise ValueError("'species' is required and cannot be None.")
+        elif isinstance(self.speciesList, picmi.Species):
             self.speciesList = [self.speciesList]
-        
-        for species in self.speciesList:
-            species = set_species_params(species)
-        
-        if  "surfaceWeighting" in self.method:
-            self.sinkList = kw.pop("sink",None)
-            if not isinstance(self.sinkList,(list,tuple,picmi.ParticleSink,None)):
-                raise TypeError("sink must be a picmi.ParticleSink or list-like of picmi.ParticleSink")
-            elif isinstance(self.sinkList,(picmi.ParticleSink)):
+        elif isinstance(self.speciesList, (list, tuple)):
+            if len(self.speciesList) == 0:
+                raise ValueError("'species' cannot be empty.")
+            if not all(isinstance(s, picmi.Species) for s in self.speciesList):
+                raise TypeError("All items in 'species' must be instances of picmi.Species.")
+        else:
+            raise TypeError("species must be a picmi.Species or list/tuple of picmi.Species.")
+    
+        self.speciesList = [set_species_params(s) for s in self.speciesList]
+    
+        # Validate sink for surfaceWeighting
+        self.sinkList = kw.pop("sink", None)
+        if self.method == "surfaceWeighting":
+            if self.sinkList is None:
+                raise ValueError(
+                    "'sink' is required when method='surfaceWeighting'."
+                )
+            elif isinstance(self.sinkList, picmi.ParticleSink):
                 self.sinkList = [self.sinkList]
-        
-        self.sim = kw.pop("sim",None)
+            elif isinstance(self.sinkList, (list, tuple)):
+                if len(self.sinkList) == 0:
+                    raise ValueError("'sink' cannot be empty when method='surfaceWeighting'.")
+                if not all(isinstance(s, picmi.ParticleSink) for s in self.sinkList):
+                    raise TypeError("All items in 'sink' must be instances of picmi.ParticleSink.")
+            else:
+                raise TypeError("sink must be a picmi.ParticleSink or list/tuple of picmi.ParticleSink.")
+    
+        self.sim = kw.pop("sim", None)
+    
+        # Catch typos in keyword arguments
+        if kw:
+            raise TypeError(f"Unexpected keyword argument(s): {', '.join(kw.keys())}")
+    
         if self.sim is not None:
             self.pre_initialize(self.sim)
-        
+    
         self.lev = 0
         self.exterior = None
         
