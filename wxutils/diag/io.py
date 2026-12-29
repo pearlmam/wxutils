@@ -187,7 +187,7 @@ class OpenPMD(IO):
         self.suffix_format = kw.pop("suffix_format","%06T")
         self.path = self.path / "diag2"
         self.file_template = f"openpmd_{self.suffix_format}.bp5"
-        self.path = kw.pop("path",self.path)
+        self.path = Path(kw.pop("path",self.path))
         self.path = self.path / self.file_template
         self._current_step = None  
         
@@ -209,6 +209,79 @@ class OpenPMD(IO):
         # not needed?
         pass
             
+    # Inside your existing OpenPMD class:
+    def save_particles(self, species_name, data, step, **kw):
+        """
+        MPI-safe openPMD particle writer.
+        `data` is the dict from ParticleSink.get_buffer(species_name)
+        or ParticleSink.get_scraped_this_step(species_name).
+        """
+        if not self._initialized or not (self.parallel_write or self.mpii.is_root):
+            return
+    
+        if self._current_step is not None and self._current_step != step:
+            self.series.iterations[self._current_step].close()
+            self.series.flush()
+        self._current_step = step
+    
+        t = kw.pop("t", step)
+        dt = kw.pop("dt", 1.0)
+    
+        # Convert all local arrays to CPU contiguous numpy arrays
+        local_data = {k: np.ascontiguousarray(to_cpu(v)) for k, v in data.items()}
+        n_local = len(local_data.get("x", []))
+    
+        if self.parallel_write:
+            comm = self.mpii.comm
+            counts = comm.allgather(n_local)
+            n_total = sum(counts)
+            offset = sum(counts[:self.mpii.rank])
+        else:
+            n_total = n_local
+            offset = 0
+    
+        if n_total == 0:
+            return
+    
+        it = self.series.iterations[step]
+        it.set_time(t)
+        it.set_dt(dt)
+        it.set_time_unit_SI(1.0)
+        particles = it.particles[species_name]
+    
+        # Map flat ParticleSink keys to openPMD record/component paths
+        record_map = {
+            "x": ("position", "x"),
+            "z": ("position", "z"),
+            "ux": ("momentum", "x"),
+            "uy": ("momentum", "y"),
+            "uz": ("momentum", "z"),
+            "w": ("weighting", opmd.Mesh_Record_Component.SCALAR),
+            "nx": ("normal", "x"),
+            "nz": ("normal", "z"),
+            "stepScraped": ("stepScraped", opmd.Mesh_Record_Component.SCALAR),
+            "deltaTimeScraped": ("deltaTimeScraped", opmd.Mesh_Record_Component.SCALAR),
+            "timeScraped": ("timeScraped", opmd.Mesh_Record_Component.SCALAR),
+        }
+    
+        for key, arr in local_data.items():
+            if key not in record_map:
+                continue
+            rec_name, comp_name = record_map[key]
+            rec = particles[rec_name]
+            comp = rec[comp_name]
+    
+            canonical_dtype = np.dtype(arr.dtype.type)
+            if arr.dtype is not canonical_dtype:
+                arr = arr.view(canonical_dtype)
+    
+            pmd_dtype = opmd.determine_datatype(arr.dtype)
+            comp.reset_dataset(opmd.Dataset(pmd_dtype, [int(n_total)]))
+    
+            if n_local > 0:
+                comp.store_chunk(arr, [int(offset)], [int(n_local)])
+    
+        self.series.flush()
         
     def save(self, name, data, step, **kw):
         if not self._initialized or not (self.parallel_write or self.mpii.is_root):

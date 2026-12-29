@@ -1,0 +1,14 @@
+[
+  {
+    "id": "flat_wall",
+    "input": "test_particle_sink.py",
+    "analysis": "analysis.py",
+    "args": ["--expression", "z - 0.7"]
+  },
+  {
+    "id": "angled_wall",
+    "input": "test_particle_sink.py",
+    "analysis": "analysis.py",
+    "args": ["--expression", "(x - 0.5) + (z - 0.7)"]
+  }
+]
