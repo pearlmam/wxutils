@@ -1,0 +1,15 @@
+[
+  {
+    "id": "field_diagnostic",
+    "input": "test_field_diagnostic.py",
+    "analysis": "analysis_field.py",
+    "args": []
+  },
+ 
+   {
+    "id": "current_diagnostic",
+    "input": "test_current_diagnostic.py",
+    "analysis": "analysis_current.py",
+    "args": []
+  }
+]
