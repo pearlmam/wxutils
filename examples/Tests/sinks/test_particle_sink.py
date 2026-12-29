@@ -1,7 +1,7 @@
 #!/usr/bin/env python3
 import numpy as np
 from pywarpx import picmi
-from wxutils.features.sink import ParticleSink  # adjust import path as needed
+from wxutils.features.sink import ParticleSink
 import argparse
 from wxutils.utils import save_pywarpx_inputs
 
@@ -95,7 +95,7 @@ save_pywarpx_inputs()
 sim.step(max_steps)
 
 # Check results directly from the accumulated buffer
-data = sink.get_buffer("electrons")
+data = sink.buffer.get_buffer("electrons", sink.name, lev=sink.lev)
 print("Expected x_hit :", x_hit_expected, "| Got:", data["x"])
 print("Expected z_hit :", z_hit_expected, "| Got:", data["z"])
 print("Expected nx,nz : (0.0, -1.0) | Got:", list(zip(data["nx"], data["nz"])))

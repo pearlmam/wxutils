@@ -13,6 +13,7 @@ from wxutils.diag.insitu import InSituMPL,InSituParticles
 from wxutils.diag import hist,io,field
 # from wxutils.diag.field import Diagnostic2D
 from wxutils.utils import delete_diagnostics,save_pywarpx_inputs
+from wxutils.features.sink import ParticleSink
 
 import wxutils.memory as memory
 constants = picmi.constants
@@ -188,7 +189,8 @@ solver = picmi.ElectrostaticSolver(
 #     # particle_boundary_condition = "Absorbing"
 #     )
 
-dielectric_sink = picmi.ParticleSink(
+# dielectric_sink = picmi.ParticleSink(
+dielectric_sink = ParticleSink( 
     name='dielectric_sink',
     implicit_function=f"z-{zDielectric}" ,
     type="Absorbing"
@@ -214,7 +216,8 @@ secEmit = SecondaryEmission(
     sigma_energy = sec_emit_energy*0.0,
     sigma_theta_deg = 0.0,
     mask=None,
-    boundary="eb",
+    # boundary="eb",
+    boundary="dielectric_sink",
     dumprate=diagnostic_intervals,
     rhoSurf="rhoSurf",  # field name for surface charge, default "rhoSurf"
     dep_method = dep_method,
@@ -223,6 +226,7 @@ secEmit = SecondaryEmission(
     # dep_method = "areaWeightingQuad",
     # dep_method = "surfaceWeighting",
     # dep_method = "surfaceWeightingQuad",
+    sink_buffer = dielectric_sink.buffer,
     dep_sink = dielectric_sink,
     dep_nudge_n = dep_nudge_n,
     dep_split_spread = dep_split_spread,
@@ -263,14 +267,14 @@ particle_count = picmi.ReducedDiagnostic(
     )
 
 
-ebCurrent = hist.CurrentAbs(
-    name='ebCurrent',
-    species=electrons, 
-    boundary=["eb"],
-    save_period=diagnostic_intervals,
-    io=hist_io,
-    mask = None
-    )
+# ebCurrent = hist.CurrentAbs(
+#     name='ebCurrent',
+#     species=electrons, 
+#     boundary=["eb"],
+#     save_period=diagnostic_intervals,
+#     io=hist_io,
+#     mask = None
+#     )
 
 boundary_diag = picmi.ParticleBoundaryScrapingDiagnostic(
     name="boundary_diag",
@@ -302,7 +306,8 @@ sim.add_species(electrons,layout=layout_elec)
 sim.add_diagnostic(particle_diag)
 sim.add_diagnostic(field_diag)
 sim.add_diagnostic(particle_count)
-sim.add_particle_sink(dielectric_sink)
+# sim.add_particle_sink(dielectric_sink)
+dielectric_sink.pre_initialize(sim)
 field_io = io.OpenPMD(parallel_write=False)
 rhoSurfaceDiag = field.Field(name="rhoSurf",
                       io=field_io,
@@ -322,7 +327,7 @@ if real_time_plotting:
     plotter.pre_initialize(sim)
 
 secEmit.pre_initialize(sim)
-ebCurrent.pre_initialize(sim)
+# ebCurrent.pre_initialize(sim)
 
 rhoSurfaceDiag.pre_initialize(sim)
 memory.setup_buffer_manager(sim,clear_period=1)

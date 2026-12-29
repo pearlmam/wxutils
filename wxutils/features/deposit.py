@@ -5,6 +5,10 @@ from pywarpx.LoadThirdParty import load_cupy
 from wxutils.core import CallbackBase
 import wxutils.mpitools as mpit
 from wxutils.features.helpers import get_valid_region,set_species_params
+from wxutils.features.sink import ParticleSink
+
+_picmi_sink = getattr(picmi, "ParticleSink", None)
+VALID_SINK_TYPES = (ParticleSink, _picmi_sink) if _picmi_sink is not None else (ParticleSink,)
 
 class Deposit(CallbackBase):
     """
@@ -54,15 +58,19 @@ class Deposit(CallbackBase):
                 raise ValueError(
                     "'sink' is required when method='surfaceWeighting'."
                 )
-            elif isinstance(self.sinkList, picmi.ParticleSink):
+            elif isinstance(self.sinkList, VALID_SINK_TYPES):
                 self.sinkList = [self.sinkList]
             elif isinstance(self.sinkList, (list, tuple)):
                 if len(self.sinkList) == 0:
                     raise ValueError("'sink' cannot be empty when method='surfaceWeighting'.")
-                if not all(isinstance(s, picmi.ParticleSink) for s in self.sinkList):
-                    raise TypeError("All items in 'sink' must be instances of picmi.ParticleSink.")
+                if not all(isinstance(s, VALID_SINK_TYPES) for s in self.sinkList):
+                    raise TypeError(
+                        f"All items in 'sink' must be instances of {VALID_SINK_TYPES}."
+                    )
             else:
-                raise TypeError("sink must be a picmi.ParticleSink or list/tuple of picmi.ParticleSink.")
+                raise TypeError(
+                    f"sink must be a {VALID_SINK_TYPES} or list/tuple of them."
+                )
     
         self.sim = kw.pop("sim", None)
     
@@ -123,28 +131,53 @@ class Deposit(CallbackBase):
     
     def _initialize_exterior_mask(self):
         '''
-        This creates a field where values >0 are outside vacuum
+        This creates a field where values >0 are outside vacuum.
         
-        because sdf and rho fields can have different number of guards, 
-        the exterior field updates at valid locations and fills the boundary after
+        Because sdf and rho fields can have different number of guards, 
+        the exterior field updates at valid locations and fills the boundary after.
         '''
-        self.exterior = self._create_scaler_field(f"exterior_for_{self.rhoName}",self.rho) # unique name
+        self.exterior = self._create_scaler_field(f"exterior_for_{self.rhoName}", self.rho)
         ng_ext = self.exterior.n_grow_vect
         for ext_arr in self.exterior.to_xp():
             ext_arr.fill(0.0)
-        
-        for sink in self.sinkList: 
-            fieldName = "distance_to_" + sink.name
-            sdf = self.sim.fields.get(fieldName,level=self.lev)
-            ng_sdf = sdf.n_grow_vect
-            for mfi in self.exterior:  # cant use zip, AMRex MFIter only allows 1 iterator by default
-                ext_arr = self.exterior.array(mfi).to_xp()
-                sdf_arr = sdf.array(mfi).to_xp()
-                ext_valid = get_valid_region(ext_arr,ng_ext)
-                sdf_valid = get_valid_region(sdf_arr,ng_sdf)
-                ext_valid += (sdf_valid <= 0.0).astype(ext_valid.dtype) # can detect overlapping sinks
-                # np.maximum(ext_arr, sink_mask, out=ext_arr)       # only from 0 to 1
-        
+
+        lev_info = self.get_lev_info(self.lev)
+        dx, dz = lev_info.dxyz
+        xmin, zmin = self.sim.solver.grid.lower_bound
+
+        # self.exterior matches self.rho (nodal, consistent with _surface_weighting)
+        off_x = 0.0
+        off_z = 0.0
+        xp = self.xp
+        for sink in self.sinkList:
+            if isinstance(sink, ParticleSink):
+                for mfi in self.exterior:
+                    ext_arr = self.exterior.array(mfi).to_xp()
+                    ext_valid = get_valid_region(ext_arr, ng_ext)
+
+                    bx = mfi.validbox()
+                    lo = bx.small_end
+                    hi = bx.big_end
+
+                    x_1d = xmin + (xp.arange(lo[0], hi[0] + 1) + off_x) * dx
+                    z_1d = zmin + (xp.arange(lo[1], hi[1] + 1) + off_z) * dz
+                    X, Z = xp.meshgrid(x_1d, z_1d, indexing="ij")
+
+                    mask = (sink.implicit_function(X, Z) >= 0.0).astype(ext_valid.dtype)
+                    while mask.ndim < ext_valid.ndim:
+                        mask = mask[..., None]
+                    ext_valid += mask
+            else:
+                fieldName = "distance_to_" + sink.name
+                sdf = self.sim.fields.get(fieldName, level=self.lev)
+                ng_sdf = sdf.n_grow_vect
+                for mfi in self.exterior:
+                    ext_arr = self.exterior.array(mfi).to_xp()
+                    sdf_arr = sdf.array(mfi).to_xp()
+                    ext_valid = get_valid_region(ext_arr, ng_ext)
+                    sdf_valid = get_valid_region(sdf_arr, ng_sdf)
+                    ext_valid += (sdf_valid >= 0.0).astype(ext_valid.dtype)
+
         self.exterior.fill_boundary()
     
     def _bind_method(self):

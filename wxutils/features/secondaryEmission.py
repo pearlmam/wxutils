@@ -15,6 +15,7 @@ from wxutils.features.helpers import set_species_params
 from wxutils.utils import to_cpu, rng_normal
 from wxutils.core import CallbackBase
 from wxutils.features.deposit import Deposit
+from wxutils.features.sink import ParticleSinkBuffer  # adjust import path if needed   
 import wxutils.mpitools as mpit
 
 constants = picmi.constants
@@ -41,6 +42,14 @@ class SecondaryEmission(CallbackBase):
                     "Parameter 'sey_constant' must be defined "
                     "when sey_method='constant'."
                 )
+
+        # Inside SecondaryEmitter.__init__:
+        self.sink_buffer = kw.pop("sink_buffer", None)
+        if self.sink_buffer is not None and not isinstance(self.sink_buffer, ParticleSinkBuffer):
+            raise TypeError(
+                f"'sink_buffer' must be a ParticleSinkBuffer instance, "
+                f"got {type(self.sink_buffer).__name__}."
+            )
         self.sey_energy_thresh = kw.pop("sey_energy_thresh", 5.0)
         self.sec_emit_energy = kw.pop("sec_emit_energy", 5.0)
         self.sigma_energy = kw.pop("sigma_energy", self.sec_emit_energy*.1)
@@ -113,20 +122,27 @@ class SecondaryEmission(CallbackBase):
         self.xp, _ = load_cupy()
         self.rng = self.xp.random.default_rng()
         if self.sey_method == "vaughan":
-            self.sey = NumericalSEY(self.sey_yield_max,self.sey_energy_max,self.sey_energy_thresh,backend=self.backend)
-        elif self.sey_method == "constant": 
+            self.sey = NumericalSEY(self.sey_yield_max, self.sey_energy_max, self.sey_energy_thresh, backend=self.backend)
+        elif self.sey_method == "constant":
             self.sey = lambda x: np.full_like(x, self.sey_constant)
-        self.get_impact_energy = ImpactEnergyCalculator(self.species0.mass,backend=self.backend)
+        self.get_impact_energy = ImpactEnergyCalculator(self.species0.mass, backend=self.backend)
         self.species1_pc = self.sim.particles.get(self.species1.name)
-        self.buffer = particle_containers.ParticleBoundaryBufferWrapper()
-        self.bufferVars = ["x","z","ux","uz","nx","nz","w","deltaTimeScraped"]
+
+        warpx_buffer = particle_containers.ParticleBoundaryBufferWrapper()
+        if self.sink_buffer is not None:
+            self.sink_buffer.attach_warpx_buffer(warpx_buffer)
+            self.buffer = self.sink_buffer
+        else:
+            self.buffer = warpx_buffer
+
+        self.bufferVars = ["x", "z", "ux", "uz", "nx", "nz", "w", "deltaTimeScraped"]
         self.setup_diagnostics()
         if self.dumprate is not None and self.saveloc is not None:
-            os.makedirs(self.saveloc,exist_ok=True)
+            os.makedirs(self.saveloc, exist_ok=True)
             self.dumprate = int(self.dumprate)
-            
+
         if self.dep_method:
-            self.rho = self.sim.fields.get("rho_fp",level=self.lev)
+            self.rho = self.sim.fields.get("rho_fp", level=self.lev)
             self.rhoSurf = self.initialize_surface_rho(self.rhoSurfName)
             self.surface_species0_pc = self.sim.particles.get(self.surface_species0.name)
             self.surface_species1_pc = self.sim.particles.get(self.surface_species1.name)

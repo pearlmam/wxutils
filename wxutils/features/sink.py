@@ -1,8 +1,133 @@
 from pywarpx.LoadThirdParty import load_cupy
-from pywarpx import particle_containers, callbacks
+from pywarpx import callbacks
 from scipy.constants import c as clight
 from wxutils.core import CallbackBase
 from wxutils.diag.io import OpenPMD  # adjust import path if needed
+
+
+class ParticleSinkBuffer:
+    """Stores scraped particles from Python ParticleSink instances and
+    optionally wraps WarpX's ParticleBoundaryBufferWrapper for unified reads."""
+
+    DEFAULT_KEYS = (
+        "x", "z", "ux", "uy", "uz", "w",
+        "nx", "nz",
+        "stepScraped", "deltaTimeScraped", "timeScraped",
+    )
+
+    def __init__(self, warpx_buffer=None, keys=DEFAULT_KEYS):
+        self._warpx_buffer = warpx_buffer
+        self._keys = tuple(keys)
+        self._boundaries = set()   # registered Python sink names
+        self._current = {}         # (boundary, lev) -> {species_name: {k: arr}}
+        self._buffer = {}          # (boundary, lev) -> {species_name: {k: arr}}
+        self._xp = None
+
+    @property
+    def keys(self):
+        return self._keys
+
+    @property
+    def xp(self):
+        if self._xp is None:
+            self._xp, _ = load_cupy()
+        return self._xp
+
+    def register_boundary(self, boundary):
+        """Register a Python sink name so lookups never fall through to WarpX."""
+        self._boundaries.add(boundary)
+
+    def attach_warpx_buffer(self, warpx_buffer):
+        """Attach WarpX's ParticleBoundaryBufferWrapper after WarpX initializes."""
+        self._warpx_buffer = warpx_buffer
+
+    # --- Write side (called by ParticleSink.scrape) ---
+
+    def reset_step(self, boundary, lev=0):
+        """Clear only this sink's per-step slice; leaves other sinks & cumulative buffer intact."""
+        self._current[(boundary, lev)] = {}
+
+    def record(self, boundary, species_name, step_data, lev=0):
+        """Store one step's scraped dict for a boundary/species/level."""
+        self.register_boundary(boundary)
+        xp = self.xp
+        key = (boundary, lev)
+
+        self._current.setdefault(key, {})[species_name] = step_data
+
+        buf_map = self._buffer.setdefault(key, {})
+        if species_name in buf_map and len(buf_map[species_name]["x"]) > 0:
+            buf_map[species_name] = {
+                k: xp.concatenate([buf_map[species_name][k], step_data[k]])
+                for k in self._keys
+            }
+        else:
+            buf_map[species_name] = {k: v.copy() for k, v in step_data.items()}
+
+    # --- Direct read/clear helpers (used by ParticleSink.save / diagnostics) ---
+
+    def _empty_dict(self):
+        return {k: self.xp.array([]) for k in self._keys}
+
+    def get_scraped_this_step(self, species_name, boundary, lev=0):
+        return self._current.get((boundary, lev), {}).get(species_name, self._empty_dict())
+
+    def get_buffer(self, species_name, boundary, lev=0):
+        return self._buffer.get((boundary, lev), {}).get(species_name, self._empty_dict())
+
+    def get_species_map(self, boundary, lev=0, use_buffer=True):
+        """Return {species_name: data_dict} for one sink and level."""
+        store = self._buffer if use_buffer else self._current
+        return store.get((boundary, lev), {})
+
+    def clear_buffer(self, species_name=None, boundary=None, lev=None):
+        """Clear accumulated particles, optionally scoped by boundary, level, or species."""
+        for key in list(self._buffer.keys()):
+            b, l = key
+            if boundary is not None and b != boundary:
+                continue
+            if lev is not None and l != lev:
+                continue
+            if species_name is None:
+                del self._buffer[key]
+            else:
+                self._buffer[key].pop(species_name, None)
+
+    # --- WarpX-compatible interface (used by SecondaryEmitter) ---
+
+    def get_particle_scraped_this_step(self, species_name, boundary, var, lev=0):
+        if boundary in self._boundaries:
+            if var not in self._keys:
+                raise KeyError(
+                    f"'{var}' not found in ParticleSinkBuffer for '{boundary}'. "
+                    f"Available: {list(self._keys)}"
+                )
+            data = self._current.get((boundary, lev), {}).get(species_name)
+            arr = data[var] if data is not None else self.xp.array([])
+            # 1-element list matches the sequence shape SecondaryEmitter.concat() expects
+            return [arr]
+
+        if self._warpx_buffer is not None:
+            print(
+                f"[ParticleSinkBuffer] WarpX fallback -> "
+                f"species={species_name!r}, boundary={boundary!r}, "
+                f"lev={lev}, registered={self._boundaries}",
+                flush=True,
+            )
+            return self._warpx_buffer.get_particle_scraped_this_step(
+                species_name, boundary, var, lev
+            )
+
+        raise KeyError(
+            f"Boundary '{boundary}' is not registered in ParticleSinkBuffer "
+            "and no WarpX buffer is attached."
+        )
+
+    def __getattr__(self, name):
+        warpx_buffer = self.__dict__.get("_warpx_buffer")
+        if warpx_buffer is not None:
+            return getattr(warpx_buffer, name)
+        raise AttributeError(f"'{type(self).__name__}' object has no attribute '{name}'")
 
 class ParticleSink(CallbackBase):
     def __init__(self, name, implicit_function, **kw):
@@ -17,34 +142,13 @@ class ParticleSink(CallbackBase):
         self.io = kw.pop("io", None)
         self.save_path = kw.pop("save_path", f"./diags/{self.name}")
         self.parallel_write = kw.pop("parallel_write", False)
-        
-        self._keys = (
-            "x", "z", "ux", "uy", "uz", "w",
-            "nx", "nz",
-            "stepScraped", "deltaTimeScraped", "timeScraped",
-        )
-        self.buffer = {}          # accumulates across steps until clear_buffer() is called
-        self.current_step = {}    # overwritten every step
 
-    def _empty_dict(self):
-        xp = self.xp
-        return {k: xp.array([]) for k in self._keys}
+        # Shared buffer (or private one if used standalone)
+        self.buffer = kw.pop("buffer", None)
+        if self.buffer is None:
+            self.buffer = ParticleSinkBuffer()
+        self.buffer.register_boundary(self.name)
 
-    def clear_buffer(self, species_name=None):
-        """Manually clear the accumulated buffer (all species if species_name is None)."""
-        if species_name is None:
-            self.buffer.clear()
-        else:
-            self.buffer.pop(species_name, None)
-
-    def get_buffer(self, species_name):
-        """Return all scraped particles accumulated since the last clear_buffer()."""
-        return self.buffer.get(species_name, self._empty_dict())
-
-    def get_scraped_this_step(self, species_name):
-        """Return only the particles scraped during the most recent step."""
-        return self.current_step.get(species_name, self._empty_dict())
-    
     def _compile_implicit_function(self, func):
         if callable(func):
             return func
@@ -96,7 +200,7 @@ class ParticleSink(CallbackBase):
                 parallel_write=self.parallel_write,
             )
         self.io.initialize()
-        
+
         callbacks.installcallback("particlescraper", self.scrape)
 
     def _compute_normals(self, x, z):
@@ -111,7 +215,7 @@ class ParticleSink(CallbackBase):
         mag = xp.where(mag > 0.0, mag, 1.0)
 
         return -dfdx / mag, -dfdz / mag
-    
+
     def scrape(self):
         xp = self.xp
         warpx = self.sim.extension.warpx
@@ -119,11 +223,11 @@ class ParticleSink(CallbackBase):
         t_new = warpx.gett_new(self.lev)
         dt = self.sim.time_step_size
 
-        # Reset only the per-step view; self.buffer persists
-        self.current_step.clear()
+        # Reset only this sink's per-step slice
+        self.buffer.reset_step(self.name, lev=self.lev)
 
         for name, species_pc in self.species_pcs.items():
-            scraped_tiles = {k: [] for k in self._keys}
+            scraped_tiles = {k: [] for k in self.buffer.keys}
 
             for pti in species_pc.iterator(self.lev):
                 soa = pti.soa()
@@ -189,25 +293,13 @@ class ParticleSink(CallbackBase):
 
             if len(scraped_tiles["x"]) > 0:
                 step_data = {k: xp.concatenate(v) for k, v in scraped_tiles.items()}
-                self.current_step[name] = step_data
+                self.buffer.record(self.name, name, step_data, lev=self.lev)
 
-                # Append to persistent buffer
-                if name in self.buffer and len(self.buffer[name]["x"]) > 0:
-                    self.buffer[name] = {
-                        k: xp.concatenate([self.buffer[name][k], step_data[k]])
-                        for k in self._keys
-                    }
-                else:
-                    self.buffer[name] = {k: v.copy() for k, v in step_data.items()}
-            else:
-                self.current_step[name] = self._empty_dict()
-                
-                
     def save(self, species_name=None, use_buffer=True, clear=False):
         """
         Save scraped particles via the OpenPMD IO object.
-        - use_buffer=True: writes everything accumulated in self.buffer
-        - use_buffer=False: writes only self.current_step
+        - use_buffer=True: writes everything accumulated in the buffer
+        - use_buffer=False: writes only the current step
         - clear=True: clears the buffer for the saved species after writing
         """
         warpx = self.sim.extension.warpx
@@ -215,7 +307,7 @@ class ParticleSink(CallbackBase):
         t = warpx.gett_new(self.lev)
         dt = self.sim.time_step_size
 
-        source = self.buffer if use_buffer else self.current_step
+        source = self.buffer.get_species_map(self.name, self.lev, use_buffer=use_buffer)
         targets = [species_name] if species_name is not None else list(source.keys())
 
         for name in targets:
@@ -225,7 +317,9 @@ class ParticleSink(CallbackBase):
             self.io.save_particles(name, data, step=step, t=t, dt=dt)
 
         if use_buffer and clear:
-            self.clear_buffer(species_name)
+            self.buffer.clear_buffer(
+                species_name=species_name, boundary=self.name, lev=self.lev
+            )
 
     def close(self):
         """Flush and close the underlying OpenPMD series."""
