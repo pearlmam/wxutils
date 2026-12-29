@@ -1,12 +1,9 @@
 #!/usr/bin/env python3
-#%matplotlib qt
-
-import argparse
 
 import numpy as np
 from pywarpx import picmi
 
-from wxutils.features.secondaryEmission import SecondaryEmission
+
 from wxutils.ops.physics import energy_to_velocity
 from wxutils.ops.calc import flux_from_current
 from wxutils.diag.insitu import InSituMPL,InSituParticles
@@ -16,32 +13,6 @@ from wxutils.utils import delete_diagnostics,save_pywarpx_inputs
 
 import wxutils.memory as memory
 constants = picmi.constants
-
-## parse inputs
-parser = argparse.ArgumentParser(
-        description="Run custom charge deposition parity test."
-    )
-parser.add_argument(
-        "--dep-method",
-        type=str,
-        default="warpx",
-        help="Deposit method for wxutils deposit",
-    )
-parser.add_argument(
-        "--use-filter",
-        type=int,
-        default=0,
-        choices=[0, 1],
-        help="Enable WarpX bilinear filter (0 or 1).",
-    )
-
-args = parser.parse_args()
-
-# dep_method = args.dep_method
-# use_filter = args.use_filter
-
-dep_method = "areaWeighting"
-use_filter = 0
 
 real_time_plotting = False
 
@@ -71,9 +42,6 @@ max_electron_energy = max(emit_energy,sec_emit_energy) # [eV]
 # numerics Inputs
 ##########################
 # --- Grid
-fulcrum = [0.0,0.0]
-offset=1e-2
-NDX=3
 
 nx = 64
 nz = nx/2

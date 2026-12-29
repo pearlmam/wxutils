@@ -236,7 +236,6 @@ secEmit = SecondaryEmission(
 # setup diagnostics
 ##########################
 hist_io = io.VizSchema1D()
-field_io = io.OpenPMD(parallel_write=False)
 warpx_openpmd_backend = "bp5" #"h5"
 warpx_format = "openpmd"
 
