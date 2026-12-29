@@ -3,7 +3,7 @@
 import numpy as np
 import json
 import h5py
-filename = "diags/history.h5"
+filename = "diags/history.vsh5"
 
 def lyeDekker(engInc,EMax):
     return 1.379*(1-np.exp(-(1.844*engInc/EMax)**1.35))/(1.844*engInc/EMax)**0.35
@@ -41,10 +41,6 @@ def numericalSEY(x, EMax, Eth):
     out[m3] = 1.125 / (x3**0.35)
 
     return float(out[0]) if is_scalar else out
-
-
-
-
 
 with open('pywarpx_used_inputs.json', 'r', encoding='utf-8') as f:
     data = json.load(f)
